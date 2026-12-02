@@ -1,0 +1,2 @@
+# release packages, built by tools/make-release.sh and attached to a GitHub release, never committed
+/dist/

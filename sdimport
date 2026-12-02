@@ -1,0 +1,577 @@
+* SDIMPORT
+* Loads into an SD Core account the files and VOC items that SDEXPORT wrote from a QM, ScarletDME or SD account.
+*
+* Copyright (c) 2026 Donald Montaine
+*
+* Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+* following conditions are met:
+*
+* 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+*    disclaimer.
+*
+* 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+*    disclaimer in the documentation and/or other materials provided with the distribution.
+*
+* THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+* INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+* DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+* SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+* SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+* WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+* OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+*
+* START-HISTORY:
+* 02 Dec 26  New.
+* END-HISTORY
+*
+* START-DESCRIPTION:
+*
+* Use, in the SD Core account that is to receive the files (made first with create.account, or an existing one):
+*
+*    copy this program into the account's bp file as the record sdimport
+*    basic bp sdimport
+*    put the file sdexport wrote in the account's directory
+*    run bp sdimport pathname check     reads the whole dump and says what it would do; changes nothing
+*    run bp sdimport pathname           does it
+*
+* An ordinary account can open only pathnames inside its own directory, so give the dump's name relative to the account
+* (account.json) or its full pathname inside it.
+*
+* Nothing is changed until the whole dump has been read and found complete: a dump with a line that cannot be read, or
+* without sdexport's last line, or whose last line does not agree with what was read, is refused and nothing is written.
+*
+* What it does:
+*  - each file gets its name in lower case (CUSTOMERS becomes customers).  A file the account does not have is made with
+*    create.file (a directory file for a directory file).  A file the account already has (bp, for example) is added to:
+*    a record that is already there is KEPT and counted, never overwritten;
+*  - a file is left out, and said so, when its name in lower case is not one SD Core takes (letters, digits, dot, hyphen,
+*    underscore), when two names are the same in lower case, when it is voc or a name ending .out, or when the VOC has
+*    the name for something that is not a file;
+*  - a dictionary item of type A, S or C is left out and counted: SD Core does not have those types.  An I-type keeps
+*    fields 1 to 14 (its expression); SD Core compiles it when it is first used;
+*  - a VOC item of type S (sentence), PA (paragraph), PH (phrase), R (remote) or X is added under its name in lower case,
+*    unless the VOC has that name already; other types are counted and left out.
+*  - programs are copied as source.  Compile them afterwards (basic bp all, for example) and read what the compiler says:
+*    a statement SD Core does not have is reported there.
+*
+* END-DESCRIPTION
+*
+* START-CODE
+
+   prog.name = 'SDIMPORT'
+   dim pk(10), pv(10), pt(10)
+
+   * ---- the words after the program's name: the dump, and check ----
+   words = trim(@sentence)
+   n.words = dcount(words, ' ')
+   first.arg = 0
+   for w = 1 to n.words
+      if upcase(field(words, ' ', w)) = prog.name then
+         first.arg = w + 1
+         exit
+      end
+   next w
+   check.only = @false
+   ok.args = @true
+   if first.arg = 0 or first.arg > n.words then ok.args = @false
+   if first.arg = n.words - 1 then
+      if downcase(field(words, ' ', n.words)) = 'check' then check.only = @true else ok.args = @false
+   end
+   if first.arg < n.words - 1 then ok.args = @false
+   if not(ok.args) then
+      crt 'Use: run bp sdimport pathname {check}'
+      crt "     pathname is the file sdexport wrote, inside this account's directory."
+      crt '     check reads it and says what would be done, and changes nothing.'
+      stop
+   end
+   dump.path = field(words, ' ', first.arg)
+
+   * ---- what a line may hold: printable ASCII (and a tab) ----
+   ascii = char(9)
+   for c = 32 to 126
+      ascii := char(c)
+   next c
+   hexd = '0123456789abcdef'
+   name.chars = 'abcdefghijklmnopqrstuvwxyz0123456789._-'
+   voc.types = 'S' : @fm : 'PA' : @fm : 'PH' : @fm : 'R' : @fm : 'X'
+
+   * ---- the plan, made by the first reading ----
+   f.name = '' ; f.sd = '' ; f.kind = '' ; f.act = '' ; f.why = '' ; f.n = '' ; f.ref = ''
+   f.wrote = '' ; f.kept = '' ; f.fail = ''
+   v.add = 0 ; v.there = 0 ; v.type = 0 ; v.wrote = 0 ; v.fail = 0
+   skips = ''
+
+   pass = 1
+   gosub read.dump
+   if err.text # '' then
+      crt dump.path : ', line ' : line.no : ': ' : err.text
+      crt 'Nothing was changed.'
+      stop
+   end
+   gosub show.plan
+   if check.only then
+      crt
+      crt 'check: nothing was changed.'
+      stop
+   end
+
+   pass = 2
+   gosub read.dump
+   if err.text # '' then
+      crt dump.path : ', line ' : line.no : ': ' : err.text
+      crt 'The import STOPPED part way; what is listed below was done.'
+   end
+   gosub show.result
+   stop
+
+* ---------------------------------------------------------------------------------------------------------------------
+* read.dump: the dump read from start to end.  Pass 1 checks it and makes the plan; pass 2 writes.  err.text says what
+* stopped it, or is ''.
+
+read.dump:
+   err.text = '' ; line.no = 0
+   openseq dump.path readonly to in.f else
+      st = status()
+      close in.f
+      if st = 0 then
+         err.text = 'there is no such file here'
+      end else
+         err.text = 'it cannot be opened (status ' : st : ").  Is it inside this account's directory?"
+      end
+      return
+   end
+   seen.head = @false ; seen.end = @false
+   cur.fi = 0 ; cur.part = '' ; cur.open = @false
+   c.files = 0 ; c.records = 0 ; c.voc = 0 ; c.skipped = 0
+   loop
+      readseq ln from in.f else exit
+      line.no += 1
+      if ln[len(ln), 1] = char(13) then ln = ln[1, len(ln) - 1]
+      if trim(ln) = '' then continue
+      if seen.end then
+         err.text = "there is a line after sdexport's last line"
+         exit
+      end
+      gosub parse.line
+      if err.text # '' then exit
+      kind = pk(1)
+      if not(seen.head) then
+         want = 'sdexport' ; gosub get.value
+         if not(found) or vt # 'n' or v # '1' then
+            err.text = 'this is not a file sdexport wrote (its first line is not {"sdexport":1,...})'
+            exit
+         end
+         seen.head = @true
+         want = 'account' ; gosub get.value ; h.account = v
+         want = 'path' ; gosub get.value ; h.path = v
+         want = 'date' ; gosub get.value ; h.date = v
+         continue
+      end
+      begin case
+         case kind = 'file' ; gosub line.file
+         case kind = 'id' ; gosub line.record
+         case kind = 'voc' ; gosub line.voc
+         case kind = 'skip' ; gosub line.skip
+         case kind = 'end' ; gosub line.end
+         case 1 ; err.text = 'a line of a kind sdexport does not write ("' : kind : '")'
+      end case
+      if err.text # '' then exit
+   repeat
+   close in.f
+   if err.text = '' and not(seen.head) then err.text = 'the dump is empty'
+   if err.text = '' and not(seen.end) then err.text = "sdexport's last line is missing: the export did not finish"
+   return
+
+* {"file":"NAME","part":"dict"|"data","kind":"dh"|"dir"}
+line.file:
+   want = 'file' ; gosub get.value ; nm = v
+   if vt # 's' or nm = '' then err.text = 'a file line with no file name' ; return
+   want = 'part' ; gosub get.value ; part = v
+   if part # 'dict' and part # 'data' then err.text = 'a file line whose part is not dict or data' ; return
+   want = 'kind' ; gosub get.value ; fkind = v
+   if fkind # 'dh' and fkind # 'dir' then err.text = 'a file line whose kind is not dh or dir' ; return
+   locate nm in f.name<1> setting fi then null else
+      if pass = 2 then err.text = 'the dump changed while it was being read' ; return
+      f.name<fi> = nm
+      f.n<fi> = 0 ; f.ref<fi> = 0 ; f.wrote<fi> = 0 ; f.kept<fi> = 0 ; f.fail<fi> = 0
+      gosub plan.file
+   end
+   if part = 'data' then
+      if pass = 1 then
+         c.files += 1
+         f.kind<fi> = fkind
+      end
+   end
+   cur.fi = fi ; cur.part = part ; cur.open = @false
+   if pass = 2 and f.act<fi> # 'skip' then gosub open.part
+   return
+
+* plan.file: nm, fi -> f.sd, f.act (make | add | skip) and f.why
+plan.file:
+   sdn = downcase(nm)
+   f.sd<fi> = sdn
+   f.act<fi> = 'skip'
+   if len(sdn) > 64 or convert(name.chars, '', sdn) # '' or sdn[1, 1] = '.' or sdn[1, 1] = '-' then
+      f.why<fi> = 'SD Core does not take the name ' : sdn
+      return
+   end
+   if sdn = 'voc' or (len(sdn) > 4 and sdn[len(sdn) - 3, 4] = '.out') then
+      f.why<fi> = sdn : ' is not a file to be added to'
+      return
+   end
+   for i = 1 to fi - 1
+      if f.sd<i> = sdn and f.name<i> # nm then
+         f.why<fi> = 'in lower case its name is the name of ' : f.name<i>
+         return
+      end
+   next i
+   read vrec from @voc, sdn then
+      if upcase(vrec<1>[1, 1]) # 'F' then
+         f.why<fi> = 'the VOC already has ' : sdn : ', and it is not a file'
+         return
+      end
+      f.act<fi> = 'add'
+   end else
+      f.act<fi> = 'make'
+   end
+   return
+
+* open.part: cur.fi and cur.part -> cur.f opened, the file made first if it must be
+open.part:
+   sdn = f.sd<cur.fi>
+   if f.act<cur.fi> = 'make' then
+      cmd = 'create.file ' : sdn
+      if f.kind<cur.fi> = 'dir' then cmd := ' directory'
+      execute cmd capturing made.out
+      f.act<cur.fi> = 'made'
+      open sdn to cur.f else
+         f.act<cur.fi> = 'skip'
+         f.why<cur.fi> = 'create.file did not make it: ' : trim(change(made.out, @fm, ' '))
+         return
+      end
+   end
+   if cur.part = 'dict' then
+      open 'dict', sdn to cur.f then cur.open = @true else cur.open = @false
+   end else
+      open sdn to cur.f then cur.open = @true else cur.open = @false
+   end
+   if not(cur.open) then
+      f.act<cur.fi> = 'skip'
+      f.why<cur.fi> = 'its ' : cur.part : ' part could not be opened (status ' : status() : ')'
+   end
+   return
+
+* {"id":"ID","rec":[...]}
+line.record:
+   if cur.fi = 0 then err.text = 'a record before any file line' ; return
+   want = 'id' ; gosub get.value ; id = v
+   if vt # 's' or id = '' then err.text = 'a record with no id' ; return
+   want = 'rec' ; gosub get.value ; rec = v
+   if vt # 'a' then err.text = 'a record whose rec is not an array' ; return
+   if pass = 1 then
+      c.records += 1
+      f.n<cur.fi> = f.n<cur.fi> + 1
+      if cur.part = 'dict' then
+         dtype = upcase(field(trim(rec<1>), ' ', 1))
+         if dtype = 'A' or dtype = 'S' or dtype = 'C' then f.ref<cur.fi> = f.ref<cur.fi> + 1
+      end
+      return
+   end
+   if f.act<cur.fi> = 'skip' or not(cur.open) then return
+   if cur.part = 'dict' then
+      dtype = upcase(field(trim(rec<1>), ' ', 1))
+      if dtype = 'A' or dtype = 'S' or dtype = 'C' then return
+      if dtype = 'I' then rec = field(rec, @fm, 1, 14)
+   end
+   read old from cur.f, id then there = @true else there = @false
+   if there then
+      f.kept<cur.fi> = f.kept<cur.fi> + 1
+      return
+   end
+   wrote = @true
+   write rec on cur.f, id on error
+      wrote = @false
+   end
+   if wrote then f.wrote<cur.fi> = f.wrote<cur.fi> + 1 else f.fail<cur.fi> = f.fail<cur.fi> + 1
+   return
+
+* {"voc":"ID","rec":[...]}
+line.voc:
+   want = 'voc' ; gosub get.value ; id = v
+   if vt # 's' or id = '' then err.text = 'a VOC item with no name' ; return
+   want = 'rec' ; gosub get.value ; rec = v
+   if vt # 'a' then err.text = 'a VOC item whose rec is not an array' ; return
+   vid = downcase(id)
+   vtype = upcase(field(trim(rec<1>), ' ', 1))
+   if pass = 1 then c.voc += 1
+   locate vtype in voc.types<1> setting vp then good = @true else good = @false
+   if not(good) then
+      if pass = 1 then v.type += 1
+      return
+   end
+   read old from @voc, vid then there = @true else there = @false
+   if there then
+      if pass = 1 then v.there += 1
+      return
+   end
+   if pass = 1 then
+      v.add += 1
+      return
+   end
+   wrote = @true
+   write rec on @voc, vid on error
+      wrote = @false
+   end
+   if wrote then v.wrote += 1 else v.fail += 1
+   return
+
+* {"skip":"NAME","why":"..."}
+line.skip:
+   want = 'skip' ; gosub get.value ; nm = v
+   want = 'why' ; gosub get.value
+   if pass = 1 then
+      c.skipped += 1
+      skips<-1> = nm : ': ' : v
+   end
+   return
+
+* {"end":"sdexport","files":n,"records":n,"voc":n,"skipped":n}: it must agree with what was read
+line.end:
+   seen.end = @true
+   if pass = 2 then return
+   want = 'files' ; gosub get.value ; e.files = v
+   want = 'records' ; gosub get.value ; e.records = v
+   want = 'voc' ; gosub get.value ; e.voc = v
+   want = 'skipped' ; gosub get.value ; e.skipped = v
+   if e.files # c.files or e.records # c.records or e.voc # c.voc or e.skipped # c.skipped then
+      err.text = 'the last line counts ' : e.files : ' files, ' : e.records : ' records, ' : e.voc : ' VOC items and ' : e.skipped : ' left out; the dump holds ' : c.files : ', ' : c.records : ', ' : c.voc : ' and ' : c.skipped
+   end
+   return
+
+* get.value: want -> v, vt ('s', 'n', 'a' or 'l') and found
+get.value:
+   found = @false ; v = '' ; vt = ''
+   for i = 1 to nk
+      if pk(i) = want then
+         v = pv(i) ; vt = pt(i) ; found = @true
+         exit
+      end
+   next i
+   return
+
+* ---------------------------------------------------------------------------------------------------------------------
+* parse.line: ln -> nk names in pk(), their values in pv() and kinds in pt(): 's' a string, 'n' a number, 'l' true, false
+* or null, 'a' an array of strings joined by field marks.  err.text says what is wrong, or is ''.
+*
+* sdexport writes plain ASCII, so the marks and the control characters are free to use here.  The escaped backslash and
+* the escaped double quote become char(1) and char(2); every double quote left then begins or ends a string, so the line
+* splits at them: the even pieces are the strings, the odd ones what is between them.
+
+parse.line:
+   nk = 0
+   if convert(ascii, '', ln) # '' then
+      err.text = 'a character that is not printable ASCII: the dump was changed after sdexport wrote it'
+      return
+   end
+   x = change(change(ln, '\\', char(1)), '\"', char(2))
+   if mod(count(x, '"'), 2) then
+      err.text = 'a string that does not end'
+      return
+   end
+   parts = change(x, '"', @fm)
+   part.no = 0 ; parts.done = @false ; sbuf = ''
+   gosub next.token
+   if tok.type # 'p' or tok.val # '{' then err.text = 'the line is not a JSON object' ; return
+   loop
+      gosub next.token
+      if err.text # '' then return
+      if nk = 0 and tok.type = 'p' and tok.val = '}' then exit
+      if tok.type # 's' then err.text = 'a name was expected' ; return
+      key = tok.val
+      gosub next.token
+      if tok.type # 'p' or tok.val # ':' then err.text = 'a colon was expected after "' : key : '"' ; return
+      gosub next.token
+      if err.text # '' then return
+      begin case
+         case tok.type = 's'
+            val = tok.val ; vkind = 's'
+         case tok.type = 'w'
+            val = tok.val ; vkind = 'n'
+            if val = 'true' or val = 'false' or val = 'null' then
+               vkind = 'l'
+            end else
+               if not(num(val)) then err.text = 'what follows "' : key : '" is not a value' ; return
+            end
+         case tok.type = 'p' and tok.val = '['
+            gosub parse.array
+            if err.text # '' then return
+            vkind = 'a'
+         case 1
+            err.text = 'what follows "' : key : '" is not a value'
+            return
+      end case
+      if nk = 10 then err.text = 'more than ten names in one object' ; return
+      nk += 1
+      pk(nk) = key ; pv(nk) = val ; pt(nk) = vkind
+      gosub next.token
+      if tok.type = 'p' and tok.val = '}' then exit
+      if tok.type # 'p' or tok.val # ',' then err.text = 'a comma or } was expected after "' : key : '"' ; return
+   repeat
+   gosub next.token
+   if tok.type # 'e' then err.text = 'something follows the end of the object'
+   return
+
+* parse.array: after the [ -> val, the strings joined by field marks
+parse.array:
+   val = '' ; n.el = 0
+   loop
+      gosub next.token
+      if err.text # '' then return
+      if n.el = 0 and tok.type = 'p' and tok.val = ']' then exit
+      if tok.type # 's' then err.text = 'an array holds something other than strings' ; return
+      n.el += 1
+      if n.el > 1 then val := @fm
+      val := tok.val
+      gosub next.token
+      if tok.type = 'p' and tok.val = ']' then exit
+      if tok.type # 'p' or tok.val # ',' then err.text = 'a comma or ] was expected in an array' ; return
+   repeat
+   return
+
+* next.token -> tok.type: 'p' one of {}[]:, in tok.val, 's' a string (tok.val decoded), 'w' a word or number, 'e' the end
+next.token:
+   loop
+      if sbuf # '' then
+         c = sbuf[1, 1]
+         if c = ' ' or c = char(9) then
+            sbuf = sbuf[2, len(sbuf)]
+            continue
+         end
+         if index('{}[]:,', c, 1) then
+            tok.type = 'p' ; tok.val = c
+            sbuf = sbuf[2, len(sbuf)]
+            return
+         end
+         wd = ''
+         loop
+            c = sbuf[1, 1]
+            if c = '' then exit
+            if index('{}[]:, ' : char(9), c, 1) then exit
+            wd := c
+            sbuf = sbuf[2, len(sbuf)]
+         repeat
+         tok.type = 'w' ; tok.val = wd
+         return
+      end
+      if parts.done then
+         tok.type = 'e' ; tok.val = ''
+         return
+      end
+      remove piece from parts setting dlm
+      if dlm = 0 then parts.done = @true
+      part.no += 1
+      if mod(part.no, 2) = 0 then
+         gosub decode.string
+         tok.type = 's' ; tok.val = dec
+         return
+      end
+      sbuf = piece
+   repeat
+
+* decode.string: piece -> dec, the escapes undone.  \u00XX is the one byte XX.
+decode.string:
+   if not(index(piece, '\', 1)) then
+      dec = convert(char(1) : char(2), '\"', piece)
+      return
+   end
+   pieces = change(piece, '\', @fm)
+   remove pc from pieces setting pdlm
+   dec = convert(char(1) : char(2), '\"', pc)
+   loop
+   while pdlm
+      remove pc from pieces setting pdlm
+      e = pc[1, 1]
+      rest = pc[2, len(pc)]
+      begin case
+         case e = 'u'
+            hx = downcase(pc[2, 4])
+            if len(hx) < 4 or convert(hexd, '', hx) # '' then
+               err.text = 'a \u escape that is not four hexadecimal digits'
+               return
+            end
+            b = 0
+            for k = 1 to 4
+               b = b * 16 + index(hexd, hx[k, 1], 1) - 1
+            next k
+            if b > 255 then
+               err.text = 'a \u escape above ÿ: sdexport writes one byte to an escape'
+               return
+            end
+            dec := char(b)
+            rest = pc[6, len(pc)]
+         case e = 'n' ; dec := char(10)
+         case e = 't' ; dec := char(9)
+         case e = 'r' ; dec := char(13)
+         case e = 'b' ; dec := char(8)
+         case e = 'f' ; dec := char(12)
+         case e = '/' ; dec := '/'
+         case 1
+            err.text = 'an escape JSON does not have (\' : e : ')'
+            return
+      end case
+      dec := convert(char(1) : char(2), '\"', rest)
+   repeat
+   return
+
+* ---------------------------------------------------------------------------------------------------------------------
+
+show.plan:
+   crt 'Dump ' : dump.path : ': from the account ' : h.account : ' (' : h.path : '), ' : h.date
+   crt
+   n.f = dcount(f.name, @fm)
+   for fi = 1 to n.f
+      line = fmt(f.name<fi>, '30L') : ' '
+      begin case
+         case f.act<fi> = 'make' ; line := 'make ' : f.sd<fi> : ', ' : f.n<fi> : ' record(s)'
+         case f.act<fi> = 'add' ; line := 'add to ' : f.sd<fi> : ' (it exists; records there are kept), ' : f.n<fi> : ' record(s)'
+         case 1 ; line := 'LEFT OUT: ' : f.why<fi>
+      end case
+      if f.ref<fi> and f.act<fi> # 'skip' then line := '; ' : f.ref<fi> : ' A, S or C dictionary item(s) left out'
+      crt line
+   next fi
+   crt
+   crt 'VOC items: ' : v.add : ' to add, ' : v.there : ' left out because the VOC has the name, ' : v.type : ' left out for their type.'
+   n.s = dcount(skips, @fm)
+   if n.s then
+      crt
+      crt 'Left out by sdexport:'
+      for i = 1 to n.s
+         crt '   ' : skips<i>
+      next i
+   end
+   return
+
+show.result:
+   crt
+   crt 'Done:'
+   t.w = 0 ; t.k = 0 ; t.f = 0
+   n.f = dcount(f.name, @fm)
+   for fi = 1 to n.f
+      if f.act<fi> = 'skip' then
+         crt fmt(f.sd<fi>, '30L') : ' LEFT OUT: ' : f.why<fi>
+         continue
+      end
+      line = fmt(f.sd<fi>, '30L') : ' ' : f.wrote<fi> : ' written'
+      if f.kept<fi> then line := ', ' : f.kept<fi> : ' already there and kept'
+      if f.fail<fi> then line := ', ' : f.fail<fi> : ' COULD NOT BE WRITTEN'
+      crt line
+      t.w += f.wrote<fi> ; t.k += f.kept<fi> ; t.f += f.fail<fi>
+   next fi
+   crt
+   crt 'Records: ' : t.w : ' written, ' : t.k : ' kept, ' : t.f : ' could not be written.'
+   crt 'VOC items: ' : v.wrote : ' written, ' : v.fail : ' could not be written.'
+   crt 'Programs are copied as source: compile them now (basic bp all, for example).'
+   return
+end
+
+* END-CODE

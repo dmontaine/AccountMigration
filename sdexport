@@ -1,0 +1,328 @@
+* SDEXPORT
+* Writes the files and VOC items of a QM, ScarletDME or SD account to one JSON Lines file, leaving out compiled code, for
+* SDIMPORT to load into an SD Core account.
+*
+* This program is dedicated to the public domain.  Anyone may copy, change, compile, run and pass it on, for any purpose,
+* with or without this notice.  Where a dedication to the public domain is not recognised, the author grants every person
+* a perpetual, worldwide, royalty-free, irrevocable licence to do all of those things.  It comes with no warranty of any kind.
+*
+* START-HISTORY:
+* 02 Dec 26  New.
+* END-HISTORY
+*
+* START-DESCRIPTION:
+*
+* Use, in the account to be copied (the words may be typed in either case):
+*
+*    copy this program into a directory file of the account, for example BP, as the record SDEXPORT
+*    BASIC BP SDEXPORT
+*    RUN BP SDEXPORT pathname                    the whole account
+*    RUN BP SDEXPORT pathname FILE1 FILE2 ...    only the files named, and no VOC items
+*
+* pathname is the file to be written.  It must not exist already, and it may not contain a space.
+*
+* What is written, and what is left out:
+*  - every file the VOC points to with an F-type entry, its dictionary and its data, record by record;
+*  - NOT the compiled programs (a file whose name ends .OUT), NOT the files whose names begin with $ ($HOLD,
+*    $SAVEDLISTS and the like), NOT the VOC file itself, NOT a file whose pathname leads out of the account
+*    (one that begins with /, \ or @ as @QMSYS/... does, is ., holds .. or holds a drive letter): each of these is
+*    named in the output with its reason.  Where two VOC names lead to one file, the name that is its pathname is kept;
+*  - the compiled code of an I-type or C-type dictionary item (fields 15 onward) is left out; the expression is kept,
+*    and SD compiles it again the first time it is used;
+*  - every VOC item that is not an F, Q, V or K item (sentences, paragraphs, phrases, menus, X items...), only when
+*    the whole account is exported.  Verbs (V) and keywords (K) belong to the system and are only counted; Q pointers
+*    lead to other accounts and are named as skipped.
+*
+* The output: one JSON object to a line (JSON Lines), in plain ASCII.  Every byte of a name or a record that is not
+* printable ASCII is written as \u00XX, where XX is the byte in hexadecimal: one escape is one byte, never a Unicode
+* character.  A record is an array of its fields, so the field mark never appears; a value mark inside a field is
+* written ý.  The lines, in order:
+*
+*    {"sdexport":1,"account":"...","path":"...","date":"..."}              the first line
+*    {"file":"NAME","part":"dict","kind":"dh"}                             the records after it belong to this part
+*    {"id":"ID","rec":["field 1","field 2",...]}                           one record
+*    {"voc":"ID","rec":[...]}                                              one VOC item
+*    {"skip":"NAME","why":"..."}                                           a file left out, and why
+*    {"end":"sdexport","files":3,"records":120,"voc":5,"skipped":4}        the last line: what was written
+*
+* "kind" is "dh" for a hashed file and "dir" for a directory file.  "part" is "dict" or "data".  A reader that does not
+* find the last line must treat the export as unfinished.
+*
+* Written in the BASIC that QM, ScarletDME and SD share; it uses nothing particular to one of them.
+*
+* END-DESCRIPTION
+*
+* START-CODE
+
+   prog.name = 'SDEXPORT'
+
+   * ---- the words after the program's name: the pathname, then any file names ----
+   words = trim(@sentence)
+   n.words = dcount(words, ' ')
+   first.arg = 0
+   for w = 1 to n.words
+      if upcase(field(words, ' ', w)) = prog.name then
+         first.arg = w + 1
+         exit
+      end
+   next w
+   if first.arg = 0 or first.arg > n.words then
+      crt 'Use: RUN BP SDEXPORT pathname {file file ...}'
+      crt '     pathname is the JSON Lines file to be written; it must not exist already.'
+      stop
+   end
+   out.path = field(words, ' ', first.arg)
+   only.files = ''
+   for w = first.arg + 1 to n.words
+      only.files<-1> = field(words, ' ', w)
+   next w
+   whole.account = (only.files = '')
+
+   * ---- the characters written as they are: printable ASCII, except the double quote and the backslash ----
+   safe = ''
+   for c = 32 to 126
+      if c # 34 and c # 92 then safe = safe : char(c)
+   next c
+   hex = '0123456789abcdef'
+
+   open 'VOC' to voc.f else
+      open 'voc' to voc.f else
+         crt 'The VOC of this account cannot be opened.'
+         stop
+      end
+   end
+
+   openseq out.path to out.f then
+      crt out.path : ' exists already.  Name a new file, or remove that one first.'
+      close out.f
+      stop
+   end else
+      if status() # 0 then
+         crt out.path : ' cannot be made (status ' : status() : ').'
+         stop
+      end
+   end
+
+   n.files = 0 ; n.records = 0 ; n.voc = 0 ; n.skipped = 0 ; n.system = 0
+   done.paths = ''
+
+   s = @who ; gosub json.string ; j.acc = j
+   s = @path ; gosub json.string ; j.path = j
+   s = oconv(date(), 'D4') ; gosub json.string ; j.date = j
+   line = '{"sdexport":1,"account":' : j.acc : ',"path":' : j.path : ',"date":' : j.date : '}'
+   gosub put.line
+
+   * ---- which files: every F item of the VOC, or the names given ----
+   file.names = ''
+   if whole.account then
+      select voc.f
+      loop
+         readnext vid else exit
+         read vrec from voc.f, vid then
+            vtype = upcase(field(trim(vrec<1>), ' ', 1))
+            begin case
+               case vtype[1, 1] = 'F'
+                  file.names<-1> = vid
+               case vtype[1, 1] = 'Q'
+                  name = vid ; why = 'a Q pointer to a file of another account' ; gosub put.skip
+               case vtype[1, 1] = 'V' or vtype[1, 1] = 'K'
+                  n.system = n.system + 1
+               case 1
+                  s = vid ; gosub json.string ; j.id = j
+                  rec = vrec ; gosub json.record
+                  line = '{"voc":' : j.id : ',"rec":' : j : '}'
+                  gosub put.line
+                  n.voc = n.voc + 1
+            end case
+         end
+      repeat
+   end else
+      file.names = only.files
+   end
+
+   * a file's own name first: where two VOC names lead to one file, the one whose pathname is its name is the one kept
+   own = '' ; other = ''
+   n.names = dcount(file.names, @fm)
+   for fn = 1 to n.names
+      name = file.names<fn>
+      read vrec from voc.f, name else vrec = ''
+      if upcase(trim(vrec<2>)) = upcase(name) then own<-1> = name else other<-1> = name
+   next fn
+   file.names = own
+   n.other = dcount(other, @fm)
+   for fn = 1 to n.other
+      file.names<-1> = other<fn>
+   next fn
+
+   for fn = 1 to n.names
+      name = file.names<fn>
+      gosub export.file
+   next fn
+
+   line = '{"end":"sdexport","files":' : n.files : ',"records":' : n.records : ',"voc":' : n.voc : ',"skipped":' : n.skipped : '}'
+   gosub put.line
+   close out.f
+
+   crt
+   crt 'Written to ' : out.path : ':'
+   crt '   ' : n.files : ' file(s), ' : n.records : ' record(s), ' : n.voc : ' VOC item(s); ' : n.skipped : ' file(s) left out.'
+   if whole.account then crt '   ' : n.system : ' verbs and keywords were not copied: they belong to the system.'
+   stop
+
+* ---------------------------------------------------------------------------------------------------------------------
+* export.file: name -> its dictionary and data written, or a skip line saying why not
+
+export.file:
+   uname = upcase(name)
+   read vrec from voc.f, name else
+      why = 'not in the VOC' ; gosub put.skip
+      return
+   end
+   if upcase(field(trim(vrec<1>), ' ', 1))[1, 1] # 'F' then
+      why = 'not a file (its VOC item is not an F item)' ; gosub put.skip
+      return
+   end
+   if uname = 'VOC' then
+      why = 'the VOC itself: SD Core makes its own' ; gosub put.skip
+      return
+   end
+   if uname[1, 1] = '$' then
+      why = 'a system file' ; gosub put.skip
+      return
+   end
+   if len(uname) > 4 and uname[len(uname) - 3, 4] = '.OUT' then
+      why = 'compiled programs' ; gosub put.skip
+      return
+   end
+   data.path = vrec<2>
+   dict.path = vrec<3>
+   p = data.path : ' ' : dict.path
+   outside = @false
+   if index('/\@', data.path[1, 1], 1) or data.path = '.' or data.path = '' then outside = @true
+   if dict.path # '' and index('/\@', dict.path[1, 1], 1) then outside = @true
+   if index(p, '..', 1) or index(p, ':', 1) then outside = @true
+   if outside then
+      why = 'its pathname leads out of the account' ; gosub put.skip
+      return
+   end
+   seen = @false
+   locate data.path in done.paths<1> setting dp then seen = @true else seen = @false
+   if seen then
+      why = 'the same file as another VOC name' ; gosub put.skip
+      return
+   end
+   open name to data.f else
+      why = 'it cannot be opened (status ' : status() : ')' ; gosub put.skip
+      return
+   end
+   done.paths<-1> = data.path
+   kind = 'dh'
+   if fileinfo(data.f, 3) = 4 then kind = 'dir'
+   s = name ; gosub json.string ; j.name = j
+   n.here = 0
+
+   if dict.path # '' then
+      open 'DICT', name to dict.f then
+         line = '{"file":' : j.name : ',"part":"dict","kind":"dh"}'
+         gosub put.line
+         select dict.f
+         loop
+            readnext rid else exit
+            read rec from dict.f, rid then
+               dtype = upcase(field(trim(rec<1>), ' ', 1))
+               if dtype = 'I' or dtype = 'C' then rec = field(rec, @fm, 1, 14)
+               gosub put.record
+            end
+         repeat
+      end
+   end
+
+   line = '{"file":' : j.name : ',"part":"data","kind":"' : kind : '"}'
+   gosub put.line
+   select data.f
+   loop
+      readnext rid else exit
+      read rec from data.f, rid then gosub put.record
+   repeat
+   n.files = n.files + 1
+   crt name : ': ' : n.here : ' record(s)'
+   return
+
+* ---------------------------------------------------------------------------------------------------------------------
+* put.record: rid and rec -> one line
+
+put.record:
+   s = rid ; gosub json.string ; j.id = j
+   gosub json.record
+   line = '{"id":' : j.id : ',"rec":' : j : '}'
+   gosub put.line
+   n.records = n.records + 1
+   n.here = n.here + 1
+   return
+
+* put.skip: name and why -> one line
+put.skip:
+   s = name ; gosub json.string ; j.name = j
+   s = why ; gosub json.string ; j.why = j
+   line = '{"skip":' : j.name : ',"why":' : j.why : '}'
+   gosub put.line
+   n.skipped = n.skipped + 1
+   crt name : ': left out, ' : why
+   return
+
+* put.line: line -> the output file; a write that fails stops the export, and says so
+put.line:
+   writeseq line to out.f else
+      crt 'Writing to ' : out.path : ' failed (status ' : status() : ').  The export is NOT complete.'
+      stop
+   end
+   return
+
+* ---------------------------------------------------------------------------------------------------------------------
+* json.string: s -> j, s as a JSON string with its quotes
+* json.record: rec -> j, rec as a JSON array of its fields
+*
+* Every character of s that is not in safe is replaced, one distinct character at a time, by its escape.  The backslash
+* goes first and the double quote second, so that no backslash an escape adds is escaped again.  In a record the field
+* mark becomes the end of one string and the start of the next.
+
+json.string:
+   as.record = 0
+   gosub json.escape
+   j = '"' : t : '"'
+   return
+
+json.record:
+   s = rec
+   as.record = 1
+   gosub json.escape
+   j = '["' : t : '"]'
+   return
+
+json.escape:
+   t = s
+   bad = convert(safe, '', t)
+   if bad = '' then return
+   if index(bad, '\', 1) then
+      t = change(t, '\', '\\')
+      bad = convert('\', '', bad)
+   end
+   if index(bad, '"', 1) then
+      t = change(t, '"', '\"')
+      bad = convert('"', '', bad)
+   end
+   loop
+   while bad # ''
+      ch = bad[1, 1]
+      bad = convert(ch, '', bad)
+      if as.record and ch = @fm then
+         t = change(t, ch, '","')
+      end else
+         b = seq(ch)
+         t = change(t, ch, '\u00' : hex[int(b / 16) + 1, 1] : hex[mod(b, 16) + 1, 1])
+      end
+   repeat
+   return
+end
+
+* END-CODE
