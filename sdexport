@@ -36,7 +36,7 @@
 * The output: one JSON object to a line (JSON Lines), in plain ASCII.  Every byte of a name or a record that is not
 * printable ASCII is written as \u00XX, where XX is the byte in hexadecimal: one escape is one byte, never a Unicode
 * character.  A record is an array of its fields, so the field mark never appears; a value mark inside a field is
-* written ý.  The lines, in order:
+* written \u00fd.  The lines, in order:
 *
 *    {"sdexport":1,"account":"...","path":"...","date":"..."}              the first line
 *    {"file":"NAME","part":"dict","kind":"dh"}                             the records after it belong to this part

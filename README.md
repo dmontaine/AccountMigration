@@ -18,11 +18,13 @@ Neither program is part of SD Core. You copy them in, use them, and delete them 
 ## What is copied, and what is not
 
 **Copied:**
+
 - every file the account's VOC points to with an F item: its dictionary and its data, record by record, byte for byte;
 - program source (it is just records of a directory file such as `BP`);
 - the account's own VOC items: sentences (S), paragraphs (PA), phrases (PH), remote items (R) and X items.
 
 **Not copied**, and each one is named in the output:
+
 - compiled programs (files whose names end `.OUT`) and the catalogue;
 - the compiled code of an I-type dictionary item. The expression is kept, and SD Core compiles it the first time it is used;
 - files whose names begin with `$` (`$HOLD`, `$SAVEDLISTS` and the like) and the VOC file itself;
@@ -33,12 +35,14 @@ Neither program is part of SD Core. You copy them in, use them, and delete them 
 - verbs and keywords (V and K items). These belong to the old system, and SD Core has its own.
 
 **Left out by `sdimport` on SD Core:**
+
 - A, S and C dictionary items. SD Core does not have these types;
 - VOC items of other types, for example PQ (PROC, which SD Core does not have) and M;
 - a VOC item whose name the SD Core account already has. The existing item is kept;
 - a file whose name SD Core cannot use, or two files whose names are the same apart from case.
 
 **Changed on the way:**
+
 - file and VOC item names become lower case (`CUSTOMERS` becomes `customers`). Record ids are not changed;
 - programs that use a statement SD Core does not have will not compile. The compiler names each one.
 
@@ -56,46 +60,54 @@ Neither program is part of SD Core. You copy them in, use them, and delete them 
 
 Do this in the account you are copying, as a user who can read all of its files.
 
-1. **Put `sdexport` in a program file of the account**, for example `BP`, as the record `SDEXPORT`. On Linux, for a
-   directory file, that means copying the file into the account's `BP` directory:
+### 1.1 Put `sdexport` in a program file of the account
 
-   ```bash
-   cp sdexport /path/to/the/account/BP/SDEXPORT
-   ```
+For example in `BP`, as the record `SDEXPORT`. On Linux, for a directory file, that means copying the file into the
+account's `BP` directory:
 
-2. **Compile it.** At the system prompt:
+```bash
+cp sdexport /path/to/the/account/BP/SDEXPORT
+```
 
-   ```
-   BASIC BP SDEXPORT
-   ```
+### 1.2 Compile it
 
-3. **Run it**, naming the dump file to write. The file must not already exist, and its name may not contain a space:
+At the system prompt:
 
-   ```
-   RUN BP SDEXPORT /tmp/myaccount.json
-   ```
+```
+BASIC BP SDEXPORT
+```
 
-   To copy only some files (and no VOC items), name them after the dump file:
+### 1.3 Run it
 
-   ```
-   RUN BP SDEXPORT /tmp/myaccount.json CUSTOMERS ORDERS BP
-   ```
+Name the dump file to write. The file must not already exist, and its name may not contain a space:
 
-4. **Read what it printed.** Each file is listed with its record count, each file left out is listed with the reason, and a
-   summary comes last:
+```
+RUN BP SDEXPORT /tmp/myaccount.json
+```
 
-   ```
-   CUSTOMERS: 1204 record(s)
-   BP.OUT: left out, compiled programs
-   ...
-   Written to /tmp/myaccount.json:
-      6 file(s), 5120 record(s), 14 VOC item(s); 5 file(s) left out.
-   ```
+To copy only some files (and no VOC items), name them after the dump file:
 
-   If it says the write failed, the dump is incomplete. `sdimport` will refuse it.
+```
+RUN BP SDEXPORT /tmp/myaccount.json CUSTOMERS ORDERS BP
+```
 
-5. **Remove the program** from the account if you do not want to keep it (`BP` record `SDEXPORT` and its compiled code in
-   `BP.OUT`).
+### 1.4 Read what it printed
+
+Each file is listed with its record count, each file left out is listed with the reason, and a summary comes last:
+
+```
+CUSTOMERS: 1204 record(s)
+BP.OUT: left out, compiled programs
+...
+Written to /tmp/myaccount.json:
+   6 file(s), 5120 record(s), 14 VOC item(s); 5 file(s) left out.
+```
+
+If it says the write failed, the dump is incomplete. `sdimport` will refuse it.
+
+### 1.5 Remove the program
+
+Remove it from the account if you do not want to keep it: the `BP` record `SDEXPORT` and its compiled code in `BP.OUT`.
 
 ## Step 2: move the dump to the SD Core computer
 
@@ -108,70 +120,74 @@ The dump holds your data. Delete it from wherever it was kept once the import is
 
 ## Step 3: on SD Core
 
-The administrator (SDSYS) does this, in four parts.
+The administrator (SDSYS) does these steps.
 
-1. **Make the account**, if it does not exist yet:
+### 3.1 Make the account
 
-   ```
-   create.account myaccount
-   ```
+If it does not exist yet:
 
-   A new account already has `bp`. The old account's `BP` records are added to it.
+```
+create.account myaccount
+```
 
-2. **Copy the dump and the program into the account's directory.** For example, if the account's directory is
-   `/home/sd/myaccount`:
+A new account already has `bp`. The old account's `BP` records are added to it.
 
-   ```bash
-   cp /path/to/myaccount.json /home/sd/myaccount/
-   cp sdimport /home/sd/myaccount/bp/sdimport
-   ```
+### 3.2 Copy the dump and the program into the account's directory
 
-3. **Go to the account and compile the program:**
+For example, if the account's directory is `/home/sd/myaccount`:
 
-   ```
-   logto myaccount
-   basic bp sdimport
-   ```
+```bash
+cp /path/to/myaccount.json /home/sd/myaccount/
+cp sdimport /home/sd/myaccount/bp/sdimport
+```
 
-   `logto` puts you in the account with that account's rights, not the administrator's. That is why the dump has to be inside
-   the account's directory.
+### 3.3 Go to the account and compile the program
 
-   Instead of a `logto`, the account's own user can sign in and do steps 3 and 4. Or a scheduled job of the account can run
-   step 4.
+```
+logto myaccount
+basic bp sdimport
+```
 
-4. **Check, then import.**
+`logto` puts you in the account with that account's rights, not the administrator's. That is why the dump has to be inside
+the account's directory.
 
-   ```
-   run bp sdimport myaccount.json check
-   ```
+Instead of a `logto`, the account's own user can sign in and do steps 3.3 and 3.4. Or a scheduled job of the account can run
+step 3.4.
 
-   `check` reads the whole dump and prints what would be done, file by file, but changes nothing:
+### 3.4 Check, then import
 
-   ```
-   CUSTOMERS                      make customers, 1204 record(s)
-   BP                             add to bp (it exists; records there are kept), 87 record(s)
-   DICT.OLD                       make dict.old, 12 record(s); 2 A, S or C dictionary item(s) left out
-   VOC items: 9 to add, 3 left out because the VOC has the name, 2 left out for their type.
-   ```
+```
+run bp sdimport myaccount.json check
+```
 
-   If that is what you want, run it without `check`:
+`check` reads the whole dump and prints what would be done, file by file, but changes nothing:
 
-   ```
-   run bp sdimport myaccount.json
-   ```
+```
+CUSTOMERS                      make customers, 1204 record(s)
+BP                             add to bp (it exists; records there are kept), 87 record(s)
+DICT.OLD                       make dict.old, 12 record(s); 2 A, S or C dictionary item(s) left out
+VOC items: 9 to add, 3 left out because the VOC has the name, 2 left out for their type.
+```
 
-   It ends with a count for each file: records written, records already there and kept, and records that could not be written.
+If that is what you want, run it without `check`:
 
-5. **Compile the programs:**
+```
+run bp sdimport myaccount.json
+```
 
-   ```
-   basic bp all
-   ```
+It ends with a count for each file: records written, records already there and kept, and records that could not be written.
 
-   Read what the compiler reports. A program that uses something SD Core does not have has to be changed by hand.
+### 3.5 Compile the programs
 
-6. **Tidy up:** delete `myaccount.json` from the account's directory, and the `sdimport` record from `bp` if you do not want
-   to keep it.
+```
+basic bp all
+```
+
+Read what the compiler reports. A program that uses something SD Core does not have has to be changed by hand.
+
+### 3.6 Tidy up
+
+Delete `myaccount.json` from the account's directory, and the `sdimport` record from `bp` if you do not want to keep it.
 
 ---
 
@@ -179,10 +195,12 @@ The administrator (SDSYS) does this, in four parts.
 
 - **Nothing is changed unless the whole dump is good.** Before writing anything, `sdimport` reads the dump from start to end.
   It refuses the whole dump if it finds any of these:
-  - a line that is not what `sdexport` writes;
-  - a byte that is not plain ASCII (the file was changed or damaged on the way);
-  - `sdexport`'s last line is missing (the export did not finish);
-  - the last line's counts do not agree with what was read.
+
+    - a line that is not what `sdexport` writes;
+    - a byte that is not plain ASCII (the file was changed or damaged on the way);
+    - `sdexport`'s last line is missing (the export did not finish);
+    - the last line's counts do not agree with what was read.
+
 - **Nothing is overwritten.** A record, file or VOC item that already exists in the SD Core account is kept, and is counted in
   the report. So running `sdimport` twice is safe: the second run writes nothing new.
 - **Only that account is touched.** `sdimport` makes files in the account it runs in and writes only its VOC. It uses no
@@ -207,7 +225,7 @@ One JSON object to a line (JSON Lines), in plain ASCII. Any JSON tool can read i
 {"file":"CUSTOMERS","part":"dict","kind":"dh"}
 {"id":"NAME","rec":["D","1","","Name","20L","S"]}
 {"file":"CUSTOMERS","part":"data","kind":"dh"}
-{"id":"1001","rec":["Smith","12 High StýLeeds"]}
+{"id":"1001","rec":["Smith","12 High St\u00fdLeeds"]}
 {"voc":"LISTCUST","rec":["S","LIST CUSTOMERS NAME"]}
 {"skip":"BP.OUT","why":"compiled programs"}
 {"end":"sdexport","files":1,"records":2,"voc":1,"skipped":1}
@@ -222,8 +240,8 @@ One JSON object to a line (JSON Lines), in plain ASCII. Any JSON tool can read i
 - **The last line** counts what was written. Without it the export is unfinished.
 
 **Bytes, not characters.** Every byte outside printable ASCII is written `\u00XX`, where XX is the byte in hexadecimal. One
-escape is one byte, not a Unicode character. So a value mark is `ý`, a subvalue mark `ü`, and the byte 200 is
-`È`. The field mark never appears, because a record is a list of fields. A double quote is `\"` and a backslash is `\\`.
+escape is one byte, not a Unicode character. So a value mark is `\u00fd`, a subvalue mark `\u00fc`, and the byte 200 is
+`\u00c8`. The field mark never appears, because a record is a list of fields. A double quote is `\"` and a backslash is `\\`.
 
 A program that reads the dump with an ordinary JSON library gets text whose characters are all below 256. Encoding that text as
 Latin-1 gives back the exact bytes.
@@ -241,10 +259,11 @@ Latin-1 gives back the exact bytes.
   own commands.
 - **Not yet tried on QM or ScarletDME.** Tested so far: an SD Core account exported and imported into another SD Core account,
   in a private test system (69 checks). The check covers:
-  - every byte value, the marks, quotes and backslashes, and a 200 KB record, all coming back exactly;
-  - the refusals (a dump cut short, damaged, or with wrong counts), each changing nothing;
-  - `check` mode, and a second import that writes nothing new;
-  - an I-type compiling on first use, and an imported sentence and paragraph running.
 
-  Still to be checked on real systems: `sdexport` on QM and on ScarletDME, and, on a real SD Core install, that files
-  `sdimport` creates after an administrator's `logto` belong to the account's owner and not to `sdsys`.
+    - every byte value, the marks, quotes and backslashes, and a 200 KB record, all coming back exactly;
+    - the refusals (a dump cut short, damaged, or with wrong counts), each changing nothing;
+    - `check` mode, and a second import that writes nothing new;
+    - an I-type compiling on first use, and an imported sentence and paragraph running.
+
+    Still to be checked on real systems: `sdexport` on QM and on ScarletDME, and, on a real SD Core install, that files
+    `sdimport` creates after an administrator's `logto` belong to the account's owner and not to `sdsys`.

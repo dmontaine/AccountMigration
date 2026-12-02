@@ -504,7 +504,7 @@ decode.string:
                b = b * 16 + index(hexd, hx[k, 1], 1) - 1
             next k
             if b > 255 then
-               err.text = 'a \u escape above ÿ: sdexport writes one byte to an escape'
+               err.text = 'a \u escape above \u00ff: sdexport writes one byte to an escape'
                return
             end
             dec := char(b)
