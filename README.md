@@ -34,10 +34,16 @@ Neither program is part of SD Core. You copy them in, use them, and delete them 
 - a second VOC name for a file already copied (the name that matches the file's own pathname is the one kept);
 - verbs and keywords (V and K items). These belong to the old system, and SD Core has its own.
 
-**Left out by `sdimport` on SD Core:**
+**Set aside by `sdimport`, not lost:**
 
-- A, S and C dictionary items. SD Core does not have these types;
-- VOC items of other types, for example PQ (PROC, which SD Core does not have) and M;
+- A, S and C dictionary items. SD Core does not have these types, so each one goes, under its own id, to a file named
+  after its file with `.dic.invalid` added: the A, S and C items of `CUSTOMERS` go to `customers.dic.invalid`. Rewrite
+  them as I-types or D-types from there;
+- VOC items of a type SD Core does not run, for example PQ (PROC) and M. Each one goes, under its own name, to the file
+  `voc.invalid`.
+
+**Left out by `sdimport`, and listed by name in its report:**
+
 - a VOC item whose name the SD Core account already has. The existing item is kept;
 - a file whose name SD Core cannot use, or two files whose names are the same apart from case.
 
@@ -165,8 +171,8 @@ run bp sdimport myaccount.json check
 ```
 CUSTOMERS                      make customers, 1204 record(s)
 BP                             add to bp (it exists; records there are kept), 87 record(s)
-DICT.OLD                       make dict.old, 12 record(s); 2 A, S or C dictionary item(s) left out
-VOC items: 9 to add, 3 left out because the VOC has the name, 2 left out for their type.
+ORDERS                         make orders, 12 record(s); 2 A, S or C dictionary item(s) to go to orders.dic.invalid
+VOC items: 9 to add, 3 left out because the VOC has the name, 2 of a type SD Core does not run, to go to voc.invalid.
 ```
 
 If that is what you want, run it without `check`:
@@ -175,9 +181,30 @@ If that is what you want, run it without `check`:
 run bp sdimport myaccount.json
 ```
 
-It ends with a count for each file: records written, records already there and kept, and records that could not be written.
+It ends with a count for each file (records written, records already there and kept, items moved to a `.invalid` file,
+records that could not be written) and the name of its report:
 
-### 3.5 Compile the programs
+```
+Report: sdimport-report-20261202-143005.txt
+```
+
+### 3.5 Read the report
+
+The report is a text file in the account's directory, named for the date and time of the import. It says where the dump
+came from and what was done to each file, then lists every problem by name:
+
+- the files `sdexport` left out on the old system, and why;
+- the files `sdimport` left out, and why (none of their records were copied);
+- the dictionary items moved to a `.dic.invalid` file, and the VOC items moved to `voc.invalid`;
+- the VOC names the account already had, whose items from the dump were **not** copied;
+- the records already there and kept, whose copies in the dump were **not** written;
+- anything that could not be written.
+
+If there are no problems it says `None.` A long list shows its first 500 entries and counts the rest. A byte in an id that is
+not printable ASCII is shown as `<xx>`, its value in hexadecimal. A dump that `sdimport` refuses gets a report too, saying
+why. `check` writes no report.
+
+### 3.6 Compile the programs
 
 ```
 basic bp all
@@ -185,9 +212,11 @@ basic bp all
 
 Read what the compiler reports. A program that uses something SD Core does not have has to be changed by hand.
 
-### 3.6 Tidy up
+### 3.7 Tidy up
 
 Delete `myaccount.json` from the account's directory, and the `sdimport` record from `bp` if you do not want to keep it.
+Keep the report until the problems in it are dealt with. Delete the `.invalid` files once their items have been rewritten
+or are not wanted.
 
 ---
 
@@ -203,8 +232,10 @@ Delete `myaccount.json` from the account's directory, and the `sdimport` record 
 
 - **Nothing is overwritten.** A record, file or VOC item that already exists in the SD Core account is kept, and is counted in
   the report. So running `sdimport` twice is safe: the second run writes nothing new.
-- **Only that account is touched.** `sdimport` makes files in the account it runs in and writes only its VOC. It uses no
-  pathname from the dump.
+- **Nothing is silently dropped.** Every item that cannot go where it came from is either set aside in a `.invalid` file or
+  named in the report.
+- **Only that account is touched.** `sdimport` makes files in the account it runs in, writes only its VOC, and writes its
+  report in the account's directory. It uses no pathname from the dump.
 
 ---
 
@@ -258,11 +289,12 @@ Latin-1 gives back the exact bytes.
 - **Triggers, indexes and file settings** (modulus, separation and the like) are not copied. Rebuild indexes on SD Core with its
   own commands.
 - **Not yet tried on QM or ScarletDME.** Tested so far: an SD Core account exported and imported into another SD Core account,
-  in a private test system (69 checks). The check covers:
+  in a private test system (85 checks). The check covers:
 
     - every byte value, the marks, quotes and backslashes, and a 200 KB record, all coming back exactly;
-    - the refusals (a dump cut short, damaged, or with wrong counts), each changing nothing;
+    - the refusals (a dump cut short, damaged, or with wrong counts), each changing nothing and each writing a report;
     - `check` mode, and a second import that writes nothing new;
+    - the `.dic.invalid` and `voc.invalid` files holding exactly the items moved there, and the report naming each problem;
     - an I-type compiling on first use, and an imported sentence and paragraph running.
 
     Still to be checked on real systems: `sdexport` on QM and on ScarletDME, and, on a real SD Core install, that files

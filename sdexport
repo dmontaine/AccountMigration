@@ -229,7 +229,7 @@ export.file:
          loop
             readnext rid else exit
             read rec from dict.f, rid then
-               dtype = upcase(field(trim(rec<1>), ' ', 1))
+               dtype = upcase(trim(rec<1>)[1, 1])   ;* the type is the first letter: "I Total" and "Itype" are both I
                if dtype = 'I' or dtype = 'C' then rec = field(rec, @fm, 1, 14)
                gosub put.record
             end

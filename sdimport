@@ -47,12 +47,21 @@
 *  - a file is left out, and said so, when its name in lower case is not one SD Core takes (letters, digits, dot, hyphen,
 *    underscore), when two names are the same in lower case, when it is voc or a name ending .out, or when the VOC has
 *    the name for something that is not a file;
-*  - a dictionary item of type A, S or C is left out and counted: SD Core does not have those types.  An I-type keeps
-*    fields 1 to 14 (its expression); SD Core compiles it when it is first used;
+*  - a dictionary item of type A, S or C goes, under its own id, to the file <name>.dic.invalid (customers.dic.invalid),
+*    made when it is first needed: SD Core does not have those types, and this keeps them for a person to rewrite.  An
+*    I-type keeps fields 1 to 14 (its expression); SD Core compiles it when it is first used;
 *  - a VOC item of type S (sentence), PA (paragraph), PH (phrase), R (remote) or X is added under its name in lower case,
-*    unless the VOC has that name already; other types are counted and left out.
+*    unless the VOC has that name already.  A VOC item of any other type (PQ, M ...) goes, under its own name, to the
+*    file voc.invalid, made when it is first needed;
+*  - a record already in a .invalid file is kept, as everywhere else;
 *  - programs are copied as source.  Compile them afterwards (basic bp all, for example) and read what the compiler says:
 *    a statement SD Core does not have is reported there.
+*
+* The report.  An import (not check) writes sdimport-report-YYYYMMDD-HHMMSS.txt in the account's directory: where the
+* dump came from, what was done to each file, and every problem by name - the files left out and why, the items moved to
+* a .invalid file, the VOC names the account already had, the records already there and kept, and anything that could
+* not be written.  A dump that is refused gets a report too, saying why.  An id that holds a byte outside printable ASCII
+* is shown in the report with that byte as <xx>, its value in hexadecimal.
 *
 * END-DESCRIPTION
 *
@@ -60,6 +69,12 @@
 
    prog.name = 'SDIMPORT'
    dim pk(10), pv(10), pt(10)
+
+   * the problems the report lists, each a list of lines; at most max.listed lines are kept of each, all are counted
+   equate P.KEPT to 1, P.FAIL to 2, P.DICT.INV to 3, P.VOC.INV to 4, P.VOC.THERE to 5, P.VOC.FAIL to 6
+   dim prob(6), prob.n(6)
+   mat prob = '' ; mat prob.n = 0
+   max.listed = 500
 
    * ---- the words after the program's name: the dump, and check ----
    words = trim(@sentence)
@@ -97,15 +112,22 @@
 
    * ---- the plan, made by the first reading ----
    f.name = '' ; f.sd = '' ; f.kind = '' ; f.act = '' ; f.why = '' ; f.n = '' ; f.ref = ''
-   f.wrote = '' ; f.kept = '' ; f.fail = ''
-   v.add = 0 ; v.there = 0 ; v.type = 0 ; v.wrote = 0 ; v.fail = 0
-   skips = ''
+   f.wrote = '' ; f.kept = '' ; f.fail = '' ; f.inv = ''
+   v.add = 0 ; v.there = 0 ; v.type = 0 ; v.wrote = 0 ; v.fail = 0 ; v.inv = 0
+   skips = '' ; res.lines = '' ; h.account = '' ; h.path = '' ; h.date = ''
+   di.fi = 0 ; di.open = @false        ;* the <name>.dic.invalid file open now, for file number di.fi
+   vi.tried = @false ; vi.open = @false  ;* voc.invalid
+   stopped = ''
 
    pass = 1
    gosub read.dump
    if err.text # '' then
       crt dump.path : ', line ' : line.no : ': ' : err.text
       crt 'Nothing was changed.'
+      if not(check.only) then
+         stopped = 'The dump was refused at line ' : line.no : ': ' : err.text : '.  Nothing was changed.'
+         gosub write.report
+      end
       stop
    end
    gosub show.plan
@@ -120,8 +142,10 @@
    if err.text # '' then
       crt dump.path : ', line ' : line.no : ': ' : err.text
       crt 'The import STOPPED part way; what is listed below was done.'
+      stopped = 'The import STOPPED part way, at line ' : line.no : ': ' : err.text : '.  What is listed here was done.'
    end
    gosub show.result
+   gosub write.report
    stop
 
 * ---------------------------------------------------------------------------------------------------------------------
@@ -272,27 +296,75 @@ line.record:
       c.records += 1
       f.n<cur.fi> = f.n<cur.fi> + 1
       if cur.part = 'dict' then
-         dtype = upcase(field(trim(rec<1>), ' ', 1))
+         dtype = upcase(trim(rec<1>)[1, 1])   ;* the type is the first letter, as SD reads it
          if dtype = 'A' or dtype = 'S' or dtype = 'C' then f.ref<cur.fi> = f.ref<cur.fi> + 1
       end
       return
    end
    if f.act<cur.fi> = 'skip' or not(cur.open) then return
+   ps = id ; gosub printable ; p.id = ps
    if cur.part = 'dict' then
-      dtype = upcase(field(trim(rec<1>), ' ', 1))
-      if dtype = 'A' or dtype = 'S' or dtype = 'C' then return
+      dtype = upcase(trim(rec<1>)[1, 1])
+      if dtype = 'A' or dtype = 'S' or dtype = 'C' then
+         gosub put.dict.invalid
+         return
+      end
       if dtype = 'I' then rec = field(rec, @fm, 1, 14)
+      where = 'dict ' : f.sd<cur.fi>
+   end else
+      where = f.sd<cur.fi>
    end
    read old from cur.f, id then there = @true else there = @false
    if there then
       f.kept<cur.fi> = f.kept<cur.fi> + 1
+      pn = P.KEPT ; pl = where : ': ' : p.id ; gosub add.problem
       return
    end
    wrote = @true
    write rec on cur.f, id on error
       wrote = @false
    end
-   if wrote then f.wrote<cur.fi> = f.wrote<cur.fi> + 1 else f.fail<cur.fi> = f.fail<cur.fi> + 1
+   if wrote then
+      f.wrote<cur.fi> = f.wrote<cur.fi> + 1
+   end else
+      f.fail<cur.fi> = f.fail<cur.fi> + 1
+      pn = P.FAIL ; pl = where : ': ' : p.id : ' (status ' : status() : ')' ; gosub add.problem
+   end
+   return
+
+* put.dict.invalid: the dictionary item id, rec (of type dtype) -> the file <name>.dic.invalid, made the first time
+put.dict.invalid:
+   inv.name = f.sd<cur.fi> : '.dic.invalid'
+   if di.fi # cur.fi then
+      di.fi = cur.fi
+      di.open = @false
+      read vrec from @voc, inv.name else
+         execute 'create.file ' : inv.name capturing made.out
+      end
+      open inv.name to di.f then di.open = @true else di.open = @false
+   end
+   if not(di.open) then
+      f.fail<cur.fi> = f.fail<cur.fi> + 1
+      pn = P.FAIL ; pl = 'dict ' : f.sd<cur.fi> : ': ' : p.id : ' (type ' : dtype : '): ' : inv.name : ' could not be made' ; gosub add.problem
+      return
+   end
+   read old from di.f, id then there = @true else there = @false
+   if there then
+      f.kept<cur.fi> = f.kept<cur.fi> + 1
+      pn = P.KEPT ; pl = inv.name : ': ' : p.id ; gosub add.problem
+      return
+   end
+   wrote = @true
+   write rec on di.f, id on error
+      wrote = @false
+   end
+   if wrote then
+      f.inv<cur.fi> = f.inv<cur.fi> + 1
+      pn = P.DICT.INV ; pl = p.id : ' (type ' : dtype : ') -> ' : inv.name ; gosub add.problem
+   end else
+      f.fail<cur.fi> = f.fail<cur.fi> + 1
+      pn = P.FAIL ; pl = inv.name : ': ' : p.id : ' (status ' : status() : ')' ; gosub add.problem
+   end
    return
 
 * {"voc":"ID","rec":[...]}
@@ -302,16 +374,30 @@ line.voc:
    want = 'rec' ; gosub get.value ; rec = v
    if vt # 'a' then err.text = 'a VOC item whose rec is not an array' ; return
    vid = downcase(id)
-   vtype = upcase(field(trim(rec<1>), ' ', 1))
+   * the type, as SD's command processor reads it: the first letter, or the first two for PA, PH and PQ, so that
+   * "Sentence - where am I" is an S item
+   vtype = upcase(trim(rec<1>)[1, 2])
+   if vtype[1, 1] # 'P' then vtype = vtype[1, 1]
    if pass = 1 then c.voc += 1
    locate vtype in voc.types<1> setting vp then good = @true else good = @false
+   if pass = 2 then
+      ps = id ; gosub printable ; p.id = ps
+   end
    if not(good) then
-      if pass = 1 then v.type += 1
+      if pass = 1 then
+         v.type += 1
+      end else
+         gosub put.voc.invalid
+      end
       return
    end
    read old from @voc, vid then there = @true else there = @false
    if there then
-      if pass = 1 then v.there += 1
+      if pass = 1 then
+         v.there += 1
+      end else
+         pn = P.VOC.THERE ; pl = vid : ' (type ' : vtype : ', from ' : p.id : ')' ; gosub add.problem
+      end
       return
    end
    if pass = 1 then
@@ -322,7 +408,63 @@ line.voc:
    write rec on @voc, vid on error
       wrote = @false
    end
-   if wrote then v.wrote += 1 else v.fail += 1
+   if wrote then
+      v.wrote += 1
+   end else
+      v.fail += 1
+      pn = P.VOC.FAIL ; pl = vid : ' (status ' : status() : ')' ; gosub add.problem
+   end
+   return
+
+* put.voc.invalid: the VOC item id, rec (of type vtype) -> the file voc.invalid under its own name, made the first time
+put.voc.invalid:
+   if not(vi.tried) then
+      vi.tried = @true
+      read vrec from @voc, 'voc.invalid' else
+         execute 'create.file voc.invalid' capturing made.out
+      end
+      open 'voc.invalid' to vi.f then vi.open = @true else vi.open = @false
+   end
+   if not(vi.open) then
+      v.fail += 1
+      pn = P.VOC.FAIL ; pl = p.id : ' (type ' : vtype : '): voc.invalid could not be made' ; gosub add.problem
+      return
+   end
+   read old from vi.f, id then there = @true else there = @false
+   if there then
+      pn = P.KEPT ; pl = 'voc.invalid: ' : p.id ; gosub add.problem
+      return
+   end
+   wrote = @true
+   write rec on vi.f, id on error
+      wrote = @false
+   end
+   if wrote then
+      v.inv += 1
+      pn = P.VOC.INV ; pl = p.id : ' (type ' : vtype : ')' ; gosub add.problem
+   end else
+      v.fail += 1
+      pn = P.VOC.FAIL ; pl = 'voc.invalid: ' : p.id : ' (status ' : status() : ')' ; gosub add.problem
+   end
+   return
+
+* add.problem: the line pl added to the list number pn (at most max.listed kept; all counted)
+add.problem:
+   prob.n(pn) += 1
+   if prob.n(pn) <= max.listed then prob(pn)<-1> = pl
+   return
+
+* printable: ps -> ps with every byte outside printable ASCII shown as <xx>
+printable:
+   bad = convert(ascii, '', ps)
+   if bad = '' then return
+   loop
+   while bad # ''
+      ch = bad[1, 1]
+      bad = convert(ch, '', bad)
+      b = seq(ch)
+      ps = change(ps, ch, '<' : hexd[int(b / 16) + 1, 1] : hexd[mod(b, 16) + 1, 1] : '>')
+   repeat
    return
 
 * {"skip":"NAME","why":"..."}
@@ -536,11 +678,11 @@ show.plan:
          case f.act<fi> = 'add' ; line := 'add to ' : f.sd<fi> : ' (it exists; records there are kept), ' : f.n<fi> : ' record(s)'
          case 1 ; line := 'LEFT OUT: ' : f.why<fi>
       end case
-      if f.ref<fi> and f.act<fi> # 'skip' then line := '; ' : f.ref<fi> : ' A, S or C dictionary item(s) left out'
+      if f.ref<fi> and f.act<fi> # 'skip' then line := '; ' : f.ref<fi> : ' A, S or C dictionary item(s) to go to ' : f.sd<fi> : '.dic.invalid'
       crt line
    next fi
    crt
-   crt 'VOC items: ' : v.add : ' to add, ' : v.there : ' left out because the VOC has the name, ' : v.type : ' left out for their type.'
+   crt 'VOC items: ' : v.add : ' to add, ' : v.there : ' left out because the VOC has the name, ' : v.type : ' of a type SD Core does not run, to go to voc.invalid.'
    n.s = dcount(skips, @fm)
    if n.s then
       crt
@@ -551,26 +693,142 @@ show.plan:
    end
    return
 
+* show.result: res.lines, the result file by file and in total, shown and kept for the report
 show.result:
-   crt
-   crt 'Done:'
-   t.w = 0 ; t.k = 0 ; t.f = 0
+   res.lines = ''
+   t.w = 0 ; t.k = 0 ; t.f = 0 ; t.i = 0
    n.f = dcount(f.name, @fm)
    for fi = 1 to n.f
       if f.act<fi> = 'skip' then
-         crt fmt(f.sd<fi>, '30L') : ' LEFT OUT: ' : f.why<fi>
+         res.lines<-1> = fmt(f.sd<fi>, '30L') : ' LEFT OUT: ' : f.why<fi>
          continue
       end
       line = fmt(f.sd<fi>, '30L') : ' ' : f.wrote<fi> : ' written'
       if f.kept<fi> then line := ', ' : f.kept<fi> : ' already there and kept'
+      if f.inv<fi> then line := ', ' : f.inv<fi> : ' moved to ' : f.sd<fi> : '.dic.invalid'
       if f.fail<fi> then line := ', ' : f.fail<fi> : ' COULD NOT BE WRITTEN'
-      crt line
-      t.w += f.wrote<fi> ; t.k += f.kept<fi> ; t.f += f.fail<fi>
+      res.lines<-1> = line
+      t.w += f.wrote<fi> ; t.k += f.kept<fi> ; t.f += f.fail<fi> ; t.i += f.inv<fi>
    next fi
+   res.lines<-1> = ''
+   res.lines<-1> = 'Records: ' : t.w : ' written, ' : t.k : ' kept, ' : t.i : ' moved to a .dic.invalid file, ' : t.f : ' could not be written.'
+   res.lines<-1> = 'VOC items: ' : v.wrote : ' written, ' : v.inv : ' moved to voc.invalid, ' : v.fail : ' could not be written.'
    crt
-   crt 'Records: ' : t.w : ' written, ' : t.k : ' kept, ' : t.f : ' could not be written.'
-   crt 'VOC items: ' : v.wrote : ' written, ' : v.fail : ' could not be written.'
+   crt 'Done:'
+   n.r = dcount(res.lines, @fm)
+   for i = 1 to n.r
+      crt res.lines<i>
+   next i
    crt 'Programs are copied as source: compile them now (basic bp all, for example).'
+   return
+
+* ---------------------------------------------------------------------------------------------------------------------
+* write.report: sdimport-report-YYYYMMDD-HHMMSS.txt in the account's directory; a name already taken gets -2, -3 ...
+
+write.report:
+   d = date() ; t = time()
+   stamp = oconv(d, 'DY') : fmt(oconv(d, 'DM'), '2"0"R') : fmt(oconv(d, 'DD'), '2"0"R') : '-'
+   stamp := fmt(int(t / 3600), '2"0"R') : fmt(int(mod(t, 3600) / 60), '2"0"R') : fmt(int(mod(t, 60)), '2"0"R')
+   rep.path = ''
+   for k = 1 to 9
+      nm = 'sdimport-report-' : stamp : (if k = 1 then '' else '-' : k) : '.txt'
+      openseq nm to rep.f then
+         close rep.f
+      end else
+         if status() = 0 then
+            rep.path = nm
+            exit
+         end
+         close rep.f
+      end
+   next k
+   if rep.path = '' then
+      crt 'The report could not be written in this directory.'
+      return
+   end
+
+   r = 'sdimport report'
+   r<-1> = '==============='
+   r<-1> = 'Written ' : oconv(d, 'D4') : ' ' : oconv(t, 'MTS') : ' in the account ' : @who : ' (' : @path : ')'
+   r<-1> = 'Dump: ' : dump.path
+   if h.account # '' then r<-1> = 'Exported from the account ' : h.account : ' (' : h.path : ') on ' : h.date
+   r<-1> = ''
+   if stopped # '' then
+      r<-1> = stopped
+      r<-1> = ''
+   end
+   if res.lines # '' then
+      r<-1> = 'RESULT'
+      r<-1> = '------'
+      r<-1> = res.lines
+      r<-1> = ''
+   end
+
+   r<-1> = 'PROBLEMS'
+   r<-1> = '--------'
+   n.problems = 0
+   n.s = dcount(skips, @fm)
+   if n.s then
+      n.problems += n.s
+      r<-1> = 'Files sdexport left out on the old system (' : n.s : '):'
+      for i = 1 to n.s
+         r<-1> = '   ' : skips<i>
+      next i
+      r<-1> = ''
+   end
+   n.left = 0 ; left.list = ''
+   n.f = dcount(f.name, @fm)
+   for fi = 1 to n.f
+      if f.act<fi> = 'skip' then
+         n.left += 1
+         left.list<-1> = '   ' : f.name<fi> : ': ' : f.why<fi>
+      end
+   next fi
+   if n.left then
+      n.problems += n.left
+      r<-1> = 'Files sdimport left out (' : n.left : '); none of their records were copied:'
+      r<-1> = left.list
+      r<-1> = ''
+   end
+   pn = P.DICT.INV ; ph = 'Dictionary items of a type SD Core does not have (A, S or C), moved to a .dic.invalid file to be rewritten' ; gosub report.list
+   pn = P.VOC.INV ; ph = 'VOC items of a type SD Core does not run, moved to voc.invalid' ; gosub report.list
+   pn = P.VOC.THERE ; ph = 'VOC names this account already had: the item in the dump was NOT copied' ; gosub report.list
+   pn = P.KEPT ; ph = 'Records already there and kept: the copy in the dump was NOT written' ; gosub report.list
+   pn = P.FAIL ; ph = 'Records that COULD NOT BE WRITTEN' ; gosub report.list
+   pn = P.VOC.FAIL ; ph = 'VOC items that COULD NOT BE WRITTEN' ; gosub report.list
+   if n.problems = 0 then
+      r<-1> = 'None.'
+      r<-1> = ''
+   end
+   if stopped = '' or res.lines # '' then
+      r<-1> = 'NEXT'
+      r<-1> = '----'
+      r<-1> = 'Compile the programs (basic bp all, for example) and read what the compiler reports.'
+   end
+
+   n.r = dcount(r, @fm)
+   ok.rep = @true
+   for i = 1 to n.r
+      writeseq r<i> to rep.f else
+         ok.rep = @false
+         exit
+      end
+   next i
+   close rep.f
+   if ok.rep then crt 'Report: ' : rep.path else crt 'Writing the report ' : rep.path : ' FAILED part way.'
+   return
+
+* report.list: list number pn under the heading ph, when it has anything in it
+report.list:
+   if prob.n(pn) = 0 then return
+   n.problems += prob.n(pn)
+   r<-1> = ph : ' (' : prob.n(pn) : '):'
+   n.l = dcount(prob(pn), @fm)
+   for i = 1 to n.l
+      r<-1> = '   ' : prob(pn)<i>
+   next i
+   if prob.n(pn) > n.l then r<-1> = '   ... and ' : prob.n(pn) - n.l : ' more (only the first ' : max.listed : ' are listed)'
+   r<-1> = ''
    return
 end
 
