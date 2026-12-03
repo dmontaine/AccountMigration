@@ -345,10 +345,14 @@ Latin-1 gives back the exact bytes.
 
 ## Known limits
 
-- **Program names in capitals.** SD Core's `run.in` accepts a program name only in lower case today, so a program imported as
-  `MAINPROG` cannot yet be compiled with `run.in` (being changed in SD Core 2.0-1).
-- **Who owns the new files.** The files `sdimport` makes are created by SDSYS. They take the account directory's group, with
-  group read and write, so the account's users can use them. Giving them to the account's own owner is SD Core 2.0-1's work.
+- **Who owns the new files.** On SD Core 2.0-1 and later, `sdimport` makes files with SD Core's own routine and, at the end,
+  gives every program file it wrote to the account, as SD Core's own pages do. In a user account they belong to its user;
+  in a group account they are readable and writable by the group. A program whose name holds anything but letters, digits,
+  dot, hyphen and underscore is stored on disk under a changed name that `sdimport` cannot see. Such a program is named in
+  the report so the administrator can give it to the account by hand. On SD Core 2.0-0 the files are created by SDSYS, with
+  the account directory's group.
+- **SD Core 2.0-0 and programs in capitals.** SD Core 2.0-0's `run.in` takes a program name only in lower case. On 2.0-1 a
+  program imported as `MAINPROG` compiles with `run.in` as it is.
 - **Directory files on QM for Windows.** Whether QM on Windows leaves a carriage return at the end of each line of program
   source is not yet known. If it does, the carriage returns are copied too. The first QM-on-Windows test will tell.
 - **Directory files holding binary data.** Records of a directory file are read the way the old system reads them, line ends
@@ -358,7 +362,7 @@ Latin-1 gives back the exact bytes.
 - **Triggers, indexes and file settings** (modulus, separation and the like) are not copied. Rebuild indexes on SD Core with its
   own commands.
 - **Not yet tried on QM or ScarletDME.** Tested so far: an SD Core account exported and imported into another SD Core account,
-  in a private test system on SD Core for Linux 2.0-1 (107 checks), and imported on SD Core Solo for Linux (14
+  in a private test system on SD Core for Linux 2.0-1 (112 checks), and imported on SD Core Solo for Linux (14
   checks). The checks cover:
 
     - every byte value, the marks, quotes and backslashes, and a 200 KB record, all coming back exactly;

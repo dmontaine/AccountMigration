@@ -129,6 +129,16 @@
    next w
    * ---- SD Core, or SD Core Solo: Solo has one account and no LOGTO, so its VOC has no logto record (Core always has) ----
    read lg.rec from @voc, 'logto' then is.solo = @false else is.solo = @true
+   * SD Core 2.0-1 and later have the system's routines that make a file in another account and give what SDSYS made to
+   * that account; on an earlier SD Core, and on Solo, sdimport makes the file itself (CREATE.FILE by path)
+   has.acc = @false
+   if not(is.solo) then
+      if catalogued('!acc_mkfile') then
+         if catalogued('!acc_own') then has.acc = @true
+      end
+   end
+   own.paths = ''
+   own.chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-'
 
    check.only = @false
    ok.args = @true
@@ -265,6 +275,18 @@
       stopped = 'The import STOPPED part way, at line ' : line.no : ': ' : err.text : '.  What is listed here was done.'
    end
    gosub show.result
+   * SD Core 2.0-1: what SDSYS wrote as files of their own (the programs) is given to the account, as SD's own pages do
+   if has.acc and own.paths # '' then
+      n.own = 0 ; own.err = ''
+      call !acc_own(acct, own.paths, n.own, own.err)
+      own.line = n.own : ' program file(s) given to the account ' : acct
+      if own.err # '' then
+         own.line := '; NOT ALL: ' : own.err
+         pn = P.FAIL ; pl = 'giving the program files to ' : acct : ': ' : own.err ; gosub add.problem
+      end
+      res.lines<-1> = own.line
+      crt own.line
+   end
    gosub write.report
    stop
 
@@ -493,6 +515,13 @@ make.file:
       return
    end
    mk.path = acct.path : @ds : mk.name
+   if has.acc then
+      * SD Core 2.0-1: the system's own routine makes both parts, the pointer and the @id record, and gives them to the account
+      mk.made = '' ; mk.why = ''
+      call !acc_mkfile(acct, mk.name, (if mk.dir then 'directory' else 'dynamic'), mk.made, mk.why)
+      if mk.why # '' then mk.err = 'the file was not made: ' : mk.why
+      return
+   end
    if mk.dir then
       create.file mk.path directory on error mk.err = 'create.file ' : mk.name : ' failed (status ' : status() : ')'
    end else
@@ -582,6 +611,16 @@ line.record:
       if cur.part = 'data' and f.kind<cur.fi> = 'dir' then
          if is.solo then pl = 'basic ' else pl = 'run.in ' : acct : ' basic '
          pn = P.PROG ; pl := f.sd<cur.fi> : ' ' : p.id ; gosub add.problem
+         * a record of a directory file is a file of its own on disk, made by SDSYS: it is given to the account at the end.
+         * Its name on disk is its id when the id holds only letters, digits, dot, hyphen and underscore (SD maps other
+         * characters, and a program that is not $internal cannot ask SD for the mapped name); any other is named in the report.
+         if has.acc then
+            if convert(own.chars, '', id) = '' and id[1, 1] # '.' then
+               own.paths<-1> = f.dpath<cur.fi> : @ds : id
+            end else
+               pn = P.FAIL ; pl = f.sd<cur.fi> : ': ' : p.id : ' (its name is changed on disk, so it was not given to ' : acct : '; ask the administrator)' ; gosub add.problem
+            end
+         end
       end
    end else
       f.fail<cur.fi> = f.fail<cur.fi> + 1
