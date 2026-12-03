@@ -8,6 +8,10 @@
 *
 * START-HISTORY:
 * 02 Dec 26  New.
+* 02 Dec 26  With nothing after the pathname it asks for the files (not in a phantom): "Enter file(s) to be exported (leave
+*            blank to continue)", then Filename: until a blank line.  A blank first answer exports the whole account; so
+*            does ALL after the pathname, without asking (for scripts).  A name, typed or given, is looked up in any case,
+*            and the VOC, a $ file and a .OUT file are refused at the prompt.
 * END-HISTORY
 *
 * START-DESCRIPTION:
@@ -16,8 +20,27 @@
 *
 *    copy this program into a directory file of the account, for example BP, as the record SDEXPORT
 *    BASIC BP SDEXPORT
-*    RUN BP SDEXPORT pathname                    the whole account
+*    RUN BP SDEXPORT pathname                    asks which files; a blank first answer is the whole account
 *    RUN BP SDEXPORT pathname FILE1 FILE2 ...    only the files named, and no VOC items
+*    RUN BP SDEXPORT pathname ALL                the whole account, VOC items included, without asking
+*
+* Asked for the files, it says
+*
+*    Enter file(s) to be exported (leave blank to continue)
+*        Filename: CUSTOMERS
+*        Filename: INVOICES
+*        Filename:                                (a blank answer ends the list)
+*
+* and exports only those files, with no VOC items.  A name that is not a file this program exports (no F item of that
+* name in the VOC, or the VOC itself, a $ file or a .OUT file) is said with its reason, and asked for again; a name given
+* twice is taken once, and two names that differ only in case are both taken, and said (one file under two spellings is
+* then written once, the other named as left out).  A name is looked up as typed, then in upper case, then in lower case, on the command
+* line as at the prompt.  A blank FIRST answer exports the whole account, VOC items included.  A phantom is not asked: it
+* exports the whole account.
+*
+* IN A SCRIPT OR A PARAGRAPH, give the files, or the word ALL, after the pathname.  With neither, the program asks, and
+* the lines that follow in the script are read as the answers.  ALL as the only word after the pathname means the whole
+* account; a file named ALL is exported by giving it with another name, or at the prompt.
 *
 * pathname is the file to be written.  It must not exist already.  A pathname with a space in it goes in double or
 * single quotes:  RUN BP SDEXPORT "C:\Users\Some One\account.json"
@@ -88,17 +111,21 @@
       end
    next w
    if first.arg = 0 or first.arg > n.words then
-      crt 'Use: RUN BP SDEXPORT pathname {file file ...}'
+      crt 'Use: RUN BP SDEXPORT pathname {file file ... | ALL}'
       crt '     pathname is the JSON Lines file to be written; it must not exist already.'
       crt '     A pathname with a space in it goes in double or single quotes.'
+      crt '     With no file named it asks which; ALL is the whole account without asking (use it in a script).'
       stop
    end
    out.path = words<first.arg>
-   only.files = ''
+   given = ''
    for w = first.arg + 1 to n.words
-      only.files<-1> = words<w>
+      given<-1> = words<w>
    next w
-   whole.account = (only.files = '')
+   ask = (given = '')                                  ;* nothing after the pathname: ask (not in a phantom)
+   if upcase(given) = 'ALL' then given = ''            ;* ALL alone: the whole account, not asked
+   only.files = ''
+   whole.account = (given = '')
 
    * ---- the characters written as they are: printable ASCII, except the double quote and the backslash ----
    safe = ''
@@ -124,6 +151,19 @@
          stop
       end
    end
+
+   * ---- the names given, each under the VOC's own spelling when it has one (a name it has not keeps its own, and is
+   * named as left out below); or, with nothing after the pathname, asked for (not in a phantom) ----
+   n.given = dcount(given, @fm)
+   for gi = 1 to n.given
+      ans = given<gi> ; gosub resolve.name
+      if fname = '' then
+         if rname # '' then fname = rname else fname = ans     ;* refused or not found: export.file says why, by this name
+      end
+      gosub add.name
+   next gi
+   if ask and upcase(@tty) # 'PHANTOM' then gosub ask.files
+   whole.account = (only.files = '')
 
    n.files = 0 ; n.records = 0 ; n.voc = 0 ; n.skipped = 0 ; n.system = 0
    done.paths = ''
@@ -190,6 +230,72 @@
    crt '   ' : n.files : ' file(s), ' : n.records : ' record(s), ' : n.voc : ' VOC item(s); ' : n.skipped : ' file(s) left out.'
    if whole.account then crt '   ' : n.system : ' verbs and keywords were not copied: they belong to the system.'
    stop
+
+* ---------------------------------------------------------------------------------------------------------------------
+* ask.files: the file names, one to a line, into only.files; a blank line, or the end of the input, ends the list.  A name
+* is taken when resolve.name finds it; otherwise its reason is said and the name is asked for again.
+
+ask.files:
+   prompt ''
+   crt 'Enter file(s) to be exported (leave blank to continue)'
+   loop
+      ans = ''
+      crt '    Filename: ' :
+      input ans
+      ans = trim(ans)
+   until ans = '' do
+      gosub resolve.name
+      if fname = '' then
+         crt '    ' : ans : ': ' : fwhy
+      end else
+         gosub add.name
+      end
+   repeat
+   if only.files # '' then crt dcount(only.files, @fm) : ' file(s) to be exported.'
+   return
+
+* resolve.name: ans -> fname, the VOC's own spelling of a file this program exports (looked up as typed, then in upper
+* case, then in lower case), or '' with fwhy saying why not
+resolve.name:
+   fname = '' ; rname = '' ; fwhy = 'not a file in this account (no F item of that name in the VOC)'
+   for sp = 1 to 3
+      begin case
+         case sp = 1 ; tname = ans
+         case sp = 2 ; tname = upcase(ans)
+         case 1 ; tname = downcase(ans)
+      end case
+      read fv from voc.f, tname then
+         if upcase(field(trim(fv<1>), ' ', 1))[1, 1] = 'F' then
+            fname = tname ; rname = tname      ;* rname: the VOC's spelling, kept when the name is refused below
+            exit
+         end
+      end
+   next sp
+   if fname = '' then return
+   un = upcase(fname)
+   begin case
+      case un = 'VOC' ; fwhy = 'the VOC itself is not exported: SD Core makes its own'
+      case un[1, 1] = '$' ; fwhy = 'a system file is not exported'
+      case len(un) > 4 and un[len(un) - 3, 4] = '.OUT' ; fwhy = 'compiled programs are not exported'
+      case 1 ; return
+   end case
+   fname = ''
+   return
+
+* add.name: fname -> only.files, unless it is there already.  Two names that differ only in case are two files on a VOC
+* that keeps case: both are kept, and the second is said (sdimport names them the same in lower case and says so too).
+add.name:
+   dup = @false
+   n.of = dcount(only.files, @fm)
+   for oi = 1 to n.of
+      if only.files<oi> = fname then
+         dup = @true
+         exit
+      end
+      if upcase(only.files<oi>) = upcase(fname) then crt '    ' : fname : ' and ' : only.files<oi> : ' differ only in case: both are taken.'
+   next oi
+   if not(dup) then only.files<-1> = fname
+   return
 
 * ---------------------------------------------------------------------------------------------------------------------
 * export.file: name -> its dictionary and data written, or a skip line saying why not

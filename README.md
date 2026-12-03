@@ -86,18 +86,30 @@ BASIC BP SDEXPORT
 ### 1.3 Run it
 
 Name the dump file to write. The file must not already exist. A pathname with a space in it goes in double or single
-quotes:
+quotes. `sdexport` then asks which files to export:
 
 ```
 RUN BP SDEXPORT /tmp/myaccount.json
-RUN BP SDEXPORT "C:\Users\Some One\myaccount.json"
+Enter file(s) to be exported (leave blank to continue)
+    Filename: customers
+    Filename: invoices
+    Filename:
 ```
 
-To copy only some files (and no VOC items), name them after the dump file:
+A blank answer ends the list. Only the files given are exported, with no VOC items. A name is looked up in any case; a
+name that is not a file of the account (or is the VOC, a `$` file or a `.OUT` file) is said and asked for again. **Leave
+the first answer blank to export the whole account**, its VOC items included.
+
+The files can also be named after the dump file, and then nothing is asked:
 
 ```
 RUN BP SDEXPORT /tmp/myaccount.json CUSTOMERS ORDERS BP
+RUN BP SDEXPORT "C:\Users\Some One\myaccount.json" ALL
 ```
+
+`ALL` exports the whole account without asking. **In a script or a paragraph, always give the files or `ALL`:** with
+neither, `sdexport` asks, and the lines that follow in the script are taken as the answers. A phantom is never asked; it
+exports the whole account.
 
 ### 1.4 Read what it printed
 
@@ -153,10 +165,32 @@ This is done once; the compiled program serves every import.
 
 ### 3.3 Check, then import
 
-Name the account to receive the files, then the dump. A pathname with a space in it goes in quotes.
+Name the account to receive the files, then the dump. The account is any registered account: it need not have the old
+account's name. A pathname with a space in it goes in quotes.
 
 ```
 run bp sdimport myaccount /srv/dumps/myaccount.json check
+```
+
+Once it has read the whole dump and found it complete, `sdimport` lists the dump's files and asks which to import:
+
+```
+The dump holds 3 file(s), and 14 VOC item(s) (choose them with the name voc):
+    CUSTOMERS                      1204 record(s)
+    BP                             87 record(s)
+    ORDERS                         12 record(s)
+Enter file(s) to be imported (leave blank to continue)
+    Filename: customers
+    Filename:
+```
+
+A name is matched in any case. The name `voc` chooses the dump's VOC items. **Leave the first answer blank to import
+everything.** The files can also be named after the dump (and `check`), and then nothing is asked; `ALL` there means
+everything. **In a script, always give the files or `ALL`.**
+
+```
+run bp sdimport myaccount /srv/dumps/myaccount.json customers invoices
+run bp sdimport myaccount /srv/dumps/myaccount.json ALL
 ```
 
 `check` reads the whole dump and prints what would be done, file by file, but changes nothing:
@@ -234,7 +268,7 @@ problems in it are dealt with. Delete the `.invalid` files once their items have
     - the last line's counts do not agree with what was read.
 
 - **Nothing is overwritten.** A record, file or VOC item that already exists in the SD Core account is kept, and is counted in
-  the report. So running `sdimport` twice is safe: the second run writes nothing new.
+  the report. So running `sdimport` again is safe: it writes only what is not there yet.
 - **Nothing is silently dropped.** Every item that cannot go where it came from is either set aside in a `.invalid` file or
   named in the report.
 - **Only that account is touched.** `sdimport` makes files only inside the named account's directory, found through SD
@@ -245,9 +279,12 @@ problems in it are dealt with. Delete the `.invalid` files once their items have
 
 ## Running it a second time
 
-Because existing records are kept and never overwritten, `sdimport` can be run again after a partial import. It fills in only
-what is missing. To bring across *newer* copies of records, delete the old ones in SD Core first, or import into a fresh
-account.
+`sdimport` can be run as many times as you like with the same dump: **one file at a time, or a group of files at a time**,
+into the same account or into others. Each run imports only what it is given, and because existing records are kept and
+never overwritten, a run after a partial import fills in only what is missing. Each run writes its own report; its
+SELECTION section says what that run was given, and the files not given are not counted as problems.
+
+To bring across *newer* copies of records, delete the old ones in SD Core first, or import into a fresh account.
 
 ---
 
@@ -311,3 +348,6 @@ Latin-1 gives back the exact bytes.
 
     The SD Core for Windows team has run an earlier version on SD Core for Windows; this version is with them to run again.
     Still to be checked on real systems: `sdexport` on QM and on ScarletDME.
+
+  Not yet in those checks (added 2 Dec 2026, reviewed by reading only): choosing files at the prompt or on the command
+  line, `ALL`, the name `voc`, and running `sdimport` again for one group of files at a time.

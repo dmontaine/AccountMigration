@@ -22,6 +22,11 @@
 *
 * START-HISTORY:
 * 02 Dec 26  New.
+* 02 Dec 26  Imports only the files chosen: named after the pathname (and check), or, with none named and at a terminal,
+*            asked for once the dump is known whole ("Enter file(s) to be imported (leave blank to continue)").  A blank
+*            first answer imports every file and the VOC items, as before; with a choice the VOC items come only when the
+*            name voc is given.  It may be run again and again, a file or a group at a time.  The account to receive them
+*            is any registered account, named first.
 * END-HISTORY
 *
 * START-DESCRIPTION:
@@ -30,13 +35,37 @@
 *
 *    copy this program into SDSYS's bp file as the record sdimport
 *    basic bp sdimport
-*    run bp sdimport account pathname check     reads the whole dump and says what it would do; changes nothing
-*    run bp sdimport account pathname           does it
+*    run bp sdimport account pathname {check}               asks which files, then does it (check: changes nothing)
+*    run bp sdimport account pathname {check} FILE1 FILE2 ...      only the files named (voc: the VOC items)
+*    run bp sdimport account pathname {check} ALL           everything in the dump, without asking
 *
-* account is the registered account to receive the files; it is reached by the path in SD Core's register, never by a
-* path typed or taken from the dump.  pathname is the file sdexport wrote, anywhere the administrator can read it; a
-* pathname with a space in it goes in double or single quotes.  sdimport refuses to run in any account but SDSYS, and
-* refuses SDSYS as the account to receive the files.
+* check, as the word right after the pathname, reads the whole dump and says what would be done, and changes nothing.
+*
+* With nothing named, once the whole dump has been read and found complete, it lists the dump's files and asks:
+*
+*    Enter file(s) to be imported (leave blank to continue)
+*        Filename: customers
+*        Filename: invoices
+*        Filename:                                (a blank answer ends the list)
+*
+* A name is matched in any case, against the dump's name (CUSTOMERS) or the name it gets here (customers); a name the
+* dump does not hold is said and asked again (on the command line, it stops sdimport before anything is changed).  The
+* name voc chooses the dump's VOC items.  Only what is chosen is imported: the report's SELECTION says what, and the rest
+* is not counted as a problem.  A blank FIRST answer imports every file and the VOC items.  A phantom is not asked: it
+* imports everything.
+*
+* IN A SCRIPT OR A PARAGRAPH, give the files, or the word ALL, after the pathname (and check).  With neither, sdimport
+* asks, and the lines that follow in the script are read as the answers.  The words check and ALL are taken only in
+* those places: a file named check or all is chosen at the prompt, or given with another name.
+*
+* sdimport may be run as many times as needed with the same dump - one file at a time, or a group at a time.  Each run
+* adds what it is given and never overwrites: a file already made is added to, a record already there is kept and
+* counted, and each run writes its own report.
+*
+* account is the registered account to receive the files - any account, not only the one the dump came from; it is
+* reached by the path in SD Core's register, never by a path typed or taken from the dump.  pathname is the file sdexport
+* wrote, anywhere the administrator can read it; a pathname with a space in it goes in double or single quotes.  sdimport
+* refuses to run in any account but SDSYS, and refuses SDSYS as the account to receive the files.
 *
 * SDSYS changes another account from SDSYS, never after a LOGTO (SD Core's rule since 2.0-1).  Programs are copied as
 * source; compile each one in the account afterwards with run.in (run.in account basic bp name).
@@ -93,18 +122,31 @@
    check.only = @false
    ok.args = @true
    n.args = n.words - first.arg + 1
-   if first.arg = 0 or n.args < 2 or n.args > 3 then ok.args = @false
-   if ok.args and n.args = 3 then
-      if downcase(words<n.words>) = 'check' then check.only = @true else ok.args = @false
-   end
+   if first.arg = 0 or n.args < 2 then ok.args = @false
    if not(ok.args) then
-      crt 'Use: run bp sdimport account pathname {check}'
+      crt 'Use: run bp sdimport account pathname {check} {file file ... | ALL}'
       crt '     account is the registered account to receive the files; pathname is the file sdexport wrote'
       crt '     (in quotes if it holds a space).  check reads it and says what would be done, and changes nothing.'
+      crt '     The files named after them are the only ones imported (voc: the VOC items); with none named it asks'
+      crt '     which, and a blank first answer imports everything.  ALL is everything without asking (use it in a script).'
       stop
    end
    acct = downcase(words<first.arg>)
    dump.path = words<first.arg + 1>
+   * then check, and the files to import (any case); ALL alone is everything; with nothing, asked once the dump is whole
+   want.files = '' ; want.all = @false
+   for w = first.arg + 2 to n.words
+      if w = first.arg + 2 and downcase(words<w>) = 'check' then
+         check.only = @true
+      end else
+         locate downcase(words<w>) in want.files<1> setting wp else want.files<-1> = downcase(words<w>)
+      end
+   next w
+   if want.files = 'all' then
+      want.files = '' ; want.all = @true
+   end
+   chosen = ''      ;* the dump's names of the files chosen
+   voc.chosen = @false ; selecting = @false     ;* the VOC items chosen too; anything chosen at all (else: everything)
 
    * ---- the administrator, in SDSYS, and the account by the register ----
    if downcase(@who) # 'sdsys' then
@@ -143,13 +185,7 @@
    voc.types = 'S' : @fm : 'PA' : @fm : 'PH' : @fm : 'R' : @fm : 'X'
 
    * ---- the plan, made by the first reading ----
-   f.name = '' ; f.sd = '' ; f.kind = '' ; f.act = '' ; f.why = '' ; f.n = '' ; f.ref = ''
-   f.wrote = '' ; f.kept = '' ; f.fail = '' ; f.inv = '' ; f.dpath = '' ; f.cpath = '' ; cur.why = ''
-   v.add = 0 ; v.there = 0 ; v.type = 0 ; v.wrote = 0 ; v.fail = 0 ; v.inv = 0
-   skips = '' ; res.lines = '' ; h.account = '' ; h.path = '' ; h.date = ''
-   di.fi = 0 ; di.open = @false        ;* the <name>.dic.invalid file open now, for file number di.fi
-   vi.tried = @false ; vi.open = @false  ;* voc.invalid
-   stopped = ''
+   gosub reset.plan
 
    pass = 1
    gosub read.dump
@@ -161,6 +197,20 @@
          gosub write.report
       end
       stop
+   end
+
+   * ---- which files: those named, or asked for now that the dump is known whole; none chosen = every file ----
+   gosub choose.files
+   if selecting then
+      * the plan, cut to what was chosen: every other file is left out by choice (a chosen file keeps a reason of its own
+      * to be left out), and the VOC items unless voc was chosen.  Pass 2 writes nothing for either.
+      n.f = dcount(f.name, @fm)
+      for fi = 1 to n.f
+         locate f.name<fi> in chosen<1> setting cp else
+            f.act<fi> = 'skip' ; f.why<fi> = 'not chosen for this import'
+         end
+      next fi
+      if not(voc.chosen) then v.unchosen = v.add + v.there + v.type
    end
    gosub show.plan
    if check.only then
@@ -179,6 +229,84 @@
    gosub show.result
    gosub write.report
    stop
+
+* ---------------------------------------------------------------------------------------------------------------------
+* reset.plan: the plan and its counts, empty, before a first reading
+reset.plan:
+   f.name = '' ; f.sd = '' ; f.kind = '' ; f.act = '' ; f.why = '' ; f.n = '' ; f.ref = ''
+   f.wrote = '' ; f.kept = '' ; f.fail = '' ; f.inv = '' ; f.dpath = '' ; f.cpath = '' ; cur.why = ''
+   v.add = 0 ; v.there = 0 ; v.type = 0 ; v.wrote = 0 ; v.fail = 0 ; v.inv = 0 ; v.unchosen = 0
+   skips = '' ; res.lines = '' ; h.account = '' ; h.path = '' ; h.date = ''
+   di.fi = 0 ; di.open = @false        ;* the <name>.dic.invalid file open now, for file number di.fi
+   vi.tried = @false ; vi.open = @false  ;* voc.invalid
+   stopped = ''
+   return
+
+* choose.files: want.files (named on the command line) or, with none and at a terminal, the names asked for -> chosen,
+* the dump's own names of the files chosen, voc.chosen (the word voc was given: the VOC items too) and selecting (anything
+* was chosen).  A name is matched without regard to case, against the dump's name and its SD Core name.  A name the dump
+* does not hold is said: on the command line it stops sdimport, when asked it is asked again.  A blank first answer, or the
+* end of the input, chooses nothing: every file and the VOC items.  The owner, 2 Dec 2026: the import may be run again and
+* again, "one file at a time (or several groups of files)" - each run adds what it was given and keeps what is there.
+choose.files:
+   chosen = '' ; voc.chosen = @false ; selecting = @false
+   n.f = dcount(f.name, @fm)
+   if want.files # '' then
+      n.w = dcount(want.files, @fm)
+      for wi = 1 to n.w
+         ans = want.files<wi> ; gosub take.answer
+         if not(took) then
+            crt ans : ' is not a file in ' : dump.path : '.  Nothing was changed.'
+            stop
+         end
+      next wi
+   end else
+      if want.all or upcase(@tty) = 'PHANTOM' then return      ;* ALL, or a phantom: everything, not asked
+      crt 'The dump holds ' : n.f : ' file(s), and ' : c.voc : ' VOC item(s) (choose them with the name voc):'
+      for fi = 1 to n.f
+         crt '    ' : fmt(f.name<fi>, '30L') : ' ' : f.n<fi> : ' record(s)'
+      next fi
+      prompt ''
+      crt 'Enter file(s) to be imported (leave blank to continue)'
+      loop
+         ans = ''
+         crt '    Filename: ' :
+         input ans
+         ans = trim(ans)
+      until ans = '' do
+         gosub take.answer
+         if not(took) then crt '    ' : ans : ' is not a file in the dump.'
+      repeat
+   end
+   if selecting then
+      crt dcount(chosen, @fm) : ' file(s) chosen' : (if voc.chosen then ', and the VOC items' else '; the VOC items are not imported') : '.'
+      crt 'The other files are not imported now; sdimport can be run again for them, and keeps what is already there.'
+   end
+   return
+
+* take.answer: ans -> chosen, voc.chosen and selecting; took is false when ans names nothing in the dump
+take.answer:
+   took = @false
+   if downcase(ans) = 'voc' then
+      voc.chosen = @true ; selecting = @true ; took = @true
+      return
+   end
+   gosub match.file
+   if mf = 0 then return
+   locate f.name<mf> in chosen<1> setting cp else chosen<-1> = f.name<mf>
+   selecting = @true ; took = @true
+   return
+
+* match.file: ans -> mf, the number of the dump's file whose name or SD Core name is ans in any case, or 0
+match.file:
+   mf = 0
+   for fi = 1 to n.f
+      if downcase(f.name<fi>) = downcase(ans) or f.sd<fi> = downcase(ans) then
+         mf = fi
+         exit
+      end
+   next fi
+   return
 
 * ---------------------------------------------------------------------------------------------------------------------
 * read.dump: the dump read from start to end.  Pass 1 checks it and makes the plan; pass 2 writes.  err.text says what
@@ -320,6 +448,12 @@ inside.path:
 * beside it, and its F pointer written in the account's VOC; mk.err says what failed, or is ''
 make.file:
    mk.err = ''
+   * the VOC may have gained the name since the plan was made (a VOC item of the dump written first, under the same name in
+   * lower case): it is never overwritten by the file's pointer, and the file is not made
+   read mk.old from tvoc, mk.name then
+      mk.err = 'the VOC of ' : acct : ' already has ' : mk.name : ' (written from the dump''s VOC items), so the file was not made'
+      return
+   end
    mk.path = acct.path : @ds : mk.name
    if mk.dir then
       create.file mk.path directory on error mk.err = 'create.file ' : mk.name : ' failed (status ' : status() : ')'
@@ -464,6 +598,7 @@ line.voc:
    vtype = upcase(trim(rec<1>)[1, 2])
    if vtype[1, 1] # 'P' then vtype = vtype[1, 1]
    if pass = 1 then c.voc += 1
+   if pass = 2 and selecting and not(voc.chosen) then return      ;* a choice without voc: the VOC items are not imported this run
    locate vtype in voc.types<1> setting vp then good = @true else good = @false
    if pass = 2 then
       ps = id ; gosub printable ; p.id = ps
@@ -762,13 +897,18 @@ show.plan:
       begin case
          case f.act<fi> = 'make' ; line := 'make ' : f.sd<fi> : ', ' : f.n<fi> : ' record(s)'
          case f.act<fi> = 'add' ; line := 'add to ' : f.sd<fi> : ' (it exists; records there are kept), ' : f.n<fi> : ' record(s)'
+         case f.why<fi> = 'not chosen for this import' ; line := 'not chosen'
          case 1 ; line := 'LEFT OUT: ' : f.why<fi>
       end case
       if f.ref<fi> and f.act<fi> # 'skip' then line := '; ' : f.ref<fi> : ' A, S or C dictionary item(s) to go to ' : f.sd<fi> : '.dic.invalid'
       crt line
    next fi
    crt
-   crt 'VOC items: ' : v.add : ' to add, ' : v.there : ' left out because the VOC has the name, ' : v.type : ' of a type SD Core does not run, to go to voc.invalid.'
+   if selecting and not(voc.chosen) then
+      crt 'VOC items: ' : v.unchosen : ' in the dump, not imported this time (give the name voc to import them).'
+   end else
+      crt 'VOC items: ' : v.add : ' to add, ' : v.there : ' left out because the VOC has the name, ' : v.type : ' of a type SD Core does not run, to go to voc.invalid.'
+   end
    n.s = dcount(skips, @fm)
    if n.s then
       crt
@@ -786,7 +926,11 @@ show.result:
    n.f = dcount(f.name, @fm)
    for fi = 1 to n.f
       if f.act<fi> = 'skip' then
-         res.lines<-1> = fmt(f.sd<fi>, '30L') : ' LEFT OUT: ' : f.why<fi>
+         if f.why<fi> = 'not chosen for this import' then
+            res.lines<-1> = fmt(f.sd<fi>, '30L') : ' not chosen'
+         end else
+            res.lines<-1> = fmt(f.sd<fi>, '30L') : ' LEFT OUT: ' : f.why<fi>
+         end
          continue
       end
       line = fmt(f.sd<fi>, '30L') : ' ' : f.wrote<fi> : ' written'
@@ -798,7 +942,11 @@ show.result:
    next fi
    res.lines<-1> = ''
    res.lines<-1> = 'Records: ' : t.w : ' written, ' : t.k : ' kept, ' : t.i : ' moved to a .dic.invalid file, ' : t.f : ' could not be written.'
-   res.lines<-1> = 'VOC items: ' : v.wrote : ' written, ' : v.inv : ' moved to voc.invalid, ' : v.fail : ' could not be written.'
+   if selecting and not(voc.chosen) then
+      res.lines<-1> = 'VOC items: ' : v.unchosen : ' in the dump, not imported this time (give the name voc to import them).'
+   end else
+      res.lines<-1> = 'VOC items: ' : v.wrote : ' written, ' : v.inv : ' moved to voc.invalid, ' : v.fail : ' could not be written.'
+   end
    crt
    crt 'Done:'
    n.r = dcount(res.lines, @fm)
@@ -844,6 +992,18 @@ write.report:
       r<-1> = stopped
       r<-1> = ''
    end
+   if selecting then
+      r<-1> = 'SELECTION'
+      r<-1> = '---------'
+      r<-1> = 'Only what was chosen was imported by this run (' : dcount(chosen, @fm) : ' file(s)' : (if voc.chosen then ', and the VOC items' else '') : ').  The rest'
+      r<-1> = 'of the dump was left out by that choice, not because of a problem; sdimport can be run again for it.'
+      n.ch = dcount(chosen, @fm)
+      for i = 1 to n.ch
+         r<-1> = '   ' : chosen<i>
+      next i
+      if voc.chosen then r<-1> = '   (the VOC items)'
+      r<-1> = ''
+   end
    if res.lines # '' then
       r<-1> = 'RESULT'
       r<-1> = '------'
@@ -866,7 +1026,7 @@ write.report:
    n.left = 0 ; left.list = ''
    n.f = dcount(f.name, @fm)
    for fi = 1 to n.f
-      if f.act<fi> = 'skip' then
+      if f.act<fi> = 'skip' and f.why<fi> # 'not chosen for this import' then     ;* a choice is not a problem (SELECTION above)
          n.left += 1
          left.list<-1> = '   ' : f.name<fi> : ': ' : f.why<fi>
       end
