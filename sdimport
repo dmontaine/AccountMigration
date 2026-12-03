@@ -143,8 +143,14 @@
    if not(is.solo) and not(has.acc) then
       if catalogued('!acct_owner') then has.owner = @true
    end
+   * and, since Linux Dev 9867799c, !acc_own_record(account, file path, id, n, err), which maps an id SD renames on disk
+   has.accrec = @false
+   if has.acc then
+      if catalogued('!acc_own_record') then has.accrec = @true
+   end
+   own.rec.n = 0
    own.paths = ''
-   own.chars ='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-'
+   own.chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-'
 
    check.only = @false
    ok.args = @true
@@ -282,10 +288,10 @@
    end
    gosub show.result
    * SD Core 2.0-1: what SDSYS wrote as files of their own (the programs) is given to the account, as SD's own pages do
-   if has.acc and own.paths # '' then
+   if has.acc and (own.paths # '' or own.rec.n > 0) then
       n.own = 0 ; own.err = ''
-      call !acc_own(acct, own.paths, n.own, own.err)
-      own.line = n.own : ' program file(s) given to the account ' : acct
+      if own.paths # '' then call !acc_own(acct, own.paths, n.own, own.err)
+      own.line = (n.own + own.rec.n) : ' program file(s) given to the account ' : acct
       if own.err # '' then
          own.line := '; NOT ALL: ' : own.err
          pn = P.FAIL ; pl = 'giving the program files to ' : acct : ': ' : own.err ; gosub add.problem
@@ -637,7 +643,18 @@ line.record:
             if convert(own.chars, '', id) = '' and id[1, 1] # '.' then
                own.paths<-1> = f.dpath<cur.fi> : @ds : id
             end else
-               pn = P.FAIL ; pl = f.sd<cur.fi> : ': ' : p.id : ' (its name is changed on disk, so it was not given to ' : acct : '; ask the administrator)' ; gosub add.problem
+               if has.accrec then
+                  * SD Core maps the id to its name on disk itself, and gives that file to the account now
+                  or.n = 0 ; or.err = ''
+                  call !acc_own_record(acct, f.dpath<cur.fi>, id, or.n, or.err)
+                  if or.err = '' then
+                     own.rec.n += or.n
+                  end else
+                     pn = P.FAIL ; pl = f.sd<cur.fi> : ': ' : p.id : ' (not given to ' : acct : ': ' : or.err : ')' ; gosub add.problem
+                  end
+               end else
+                  pn = P.FAIL ; pl = f.sd<cur.fi> : ': ' : p.id : ' (its name is changed on disk, so it was not given to ' : acct : '; ask the administrator)' ; gosub add.problem
+               end
             end
          end
       end

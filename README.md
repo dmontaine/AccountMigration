@@ -347,9 +347,9 @@ Latin-1 gives back the exact bytes.
 
 - **Who owns the new files.** On SD Core 2.0-1 and later, `sdimport` makes files with SD Core's own routine and, at the end,
   gives every program file it wrote to the account, as SD Core's own pages do. In a user account they belong to its user;
-  in a group account they are readable and writable by the group. A program whose name holds anything but letters, digits,
-  dot, hyphen and underscore is stored on disk under a changed name that `sdimport` cannot see. Such a program is named in
-  the report so the administrator can give it to the account by hand. On SD Core 2.0-0 the files are created by SDSYS, with
+  in a group account they are readable and writable by the group. That includes a program whose name SD stores on disk
+  under a changed name (`odd?prog`, for example); SD Core hands it over itself. On SD Core for Windows one call at the end
+  gives the account everything SDSYS made in it. On SD Core 2.0-0 the files are created by SDSYS, with
   the account directory's group.
 - **SD Core 2.0-0 and programs in capitals.** SD Core 2.0-0's `run.in` takes a program name only in lower case. On 2.0-1 a
   program imported as `MAINPROG` compiles with `run.in` as it is.
@@ -362,7 +362,7 @@ Latin-1 gives back the exact bytes.
 - **Triggers, indexes and file settings** (modulus, separation and the like) are not copied. Rebuild indexes on SD Core with its
   own commands.
 - **Not yet tried on QM or ScarletDME.** Tested so far: an SD Core account exported and imported into another SD Core account,
-  in a private test system on SD Core for Linux 2.0-1 (112 checks), and imported on SD Core Solo for Linux (14
+  in a private test system on SD Core for Linux 2.0-1 (115 checks), and imported on SD Core Solo for Linux (14
   checks). The checks cover:
 
     - every byte value, the marks, quotes and backslashes, and a 200 KB record, all coming back exactly;
