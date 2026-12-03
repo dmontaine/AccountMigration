@@ -451,7 +451,7 @@ make.file:
    * the VOC may have gained the name since the plan was made (a VOC item of the dump written first, under the same name in
    * lower case): it is never overwritten by the file's pointer, and the file is not made
    read mk.old from tvoc, mk.name then
-      mk.err = 'the VOC of ' : acct : ' already has ' : mk.name : ' (written from the dump''s VOC items), so the file was not made'
+      mk.err = 'the VOC of ' : acct : ' already has ' : mk.name : " (written from the dump's VOC items), so the file was not made"
       return
    end
    mk.path = acct.path : @ds : mk.name
