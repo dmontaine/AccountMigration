@@ -85,10 +85,12 @@ BASIC BP SDEXPORT
 
 ### 1.3 Run it
 
-Name the dump file to write. The file must not already exist, and its name may not contain a space:
+Name the dump file to write. The file must not already exist. A pathname with a space in it goes in double or single
+quotes:
 
 ```
 RUN BP SDEXPORT /tmp/myaccount.json
+RUN BP SDEXPORT "C:\Users\Some One\myaccount.json"
 ```
 
 To copy only some files (and no VOC items), name them after the dump file:
@@ -119,14 +121,15 @@ Remove it from the account if you do not want to keep it: the `BP` record `SDEXP
 
 The dump is plain ASCII text, so any copy method keeps it exactly: `scp`, `sftp`, a USB stick, or the SD Core Transfer Utility.
 
-The dump must end up **inside the directory of the SD Core account that will receive it**. `sdimport` runs as that account, and
-SD Core lets an account open only files inside its own directory.
+Put it anywhere on the SD Core computer that the administrator can read, for example a folder of its own. It does not go
+inside the account: `sdimport` runs in SDSYS and reads it from where it is.
 
-The dump holds your data. Delete it from wherever it was kept once the import is checked.
+The dump holds your data. Delete it once the import is checked.
 
 ## Step 3: on SD Core
 
-The administrator (SDSYS) does these steps.
+The administrator does every step, signed on as SDSYS and staying in SDSYS. In SD Core, SDSYS changes another account from
+SDSYS, never after a `logto`: a `logto` is for seeing the account as its users see it.
 
 ### 3.1 Make the account
 
@@ -138,32 +141,22 @@ create.account myaccount
 
 A new account already has `bp`. The old account's `BP` records are added to it.
 
-### 3.2 Copy the dump and the program into the account's directory
+### 3.2 Put sdimport in SDSYS and compile it
 
-For example, if the account's directory is `/home/sd/myaccount`:
-
-```bash
-cp /path/to/myaccount.json /home/sd/myaccount/
-cp sdimport /home/sd/myaccount/bp/sdimport
-```
-
-### 3.3 Go to the account and compile the program
+Copy the file `sdimport` into SDSYS's `bp` (on Linux, the directory `/usr/local/sdsys/bp`), then at the SDSYS prompt:
 
 ```
-logto myaccount
 basic bp sdimport
 ```
 
-`logto` puts you in the account with that account's rights, not the administrator's. That is why the dump has to be inside
-the account's directory.
+This is done once; the compiled program serves every import.
 
-Instead of a `logto`, the account's own user can sign in and do steps 3.3 and 3.4. Or a scheduled job of the account can run
-step 3.4.
+### 3.3 Check, then import
 
-### 3.4 Check, then import
+Name the account to receive the files, then the dump. A pathname with a space in it goes in quotes.
 
 ```
-run bp sdimport myaccount.json check
+run bp sdimport myaccount /srv/dumps/myaccount.json check
 ```
 
 `check` reads the whole dump and prints what would be done, file by file, but changes nothing:
@@ -178,45 +171,55 @@ VOC items: 9 to add, 3 left out because the VOC has the name, 2 of a type SD Cor
 If that is what you want, run it without `check`:
 
 ```
-run bp sdimport myaccount.json
+run bp sdimport myaccount /srv/dumps/myaccount.json
 ```
 
+It makes the account's new files inside the account's own directory and writes their VOC entries in the account's VOC.
 It ends with a count for each file (records written, records already there and kept, items moved to a `.invalid` file,
 records that could not be written) and the name of its report:
 
 ```
-Report: sdimport-report-20261202-143005.txt
+Report: sdimport-report-myaccount-20261202-143005.txt
 ```
 
-### 3.5 Read the report
+`sdimport` refuses to run anywhere but in SDSYS, refuses SDSYS itself as the account to import into, and finds the account
+only through SD Core's register of accounts, never through a pathname.
 
-The report is a text file in the account's directory, named for the date and time of the import. It says where the dump
-came from and what was done to each file, then lists every problem by name:
+### 3.4 Read the report
+
+The report is a text file in SDSYS's directory, named for the account and the date and time of the import. It says
+where the dump came from, which account received it and what was done to each file, then lists every problem by name:
 
 - the files `sdexport` left out on the old system, and why;
 - the files `sdimport` left out, and why (none of their records were copied);
 - the dictionary items moved to a `.dic.invalid` file, and the VOC items moved to `voc.invalid`;
 - the VOC names the account already had, whose items from the dump were **not** copied;
-- the records already there and kept, whose copies in the dump were **not** written;
+- the records already there and kept, whose copies in the dump were **not** written (on SD Core for Windows, ids that
+  differ only in case are one record);
 - anything that could not be written.
 
 If there are no problems it says `None.` A long list shows its first 500 entries and counts the rest. A byte in an id that is
 not printable ASCII is shown as `<xx>`, its value in hexadecimal. A dump that `sdimport` refuses gets a report too, saying
 why. `check` writes no report.
 
-### 3.6 Compile the programs
+Its last section, NEXT, lists the command that compiles each program the import wrote.
+
+### 3.5 Compile the programs
+
+From SDSYS, compile each program in the account with `run.in`, as the report's NEXT section lists them:
 
 ```
-basic bp all
+run.in myaccount basic bp mainprog
 ```
 
-Read what the compiler reports. A program that uses something SD Core does not have has to be changed by hand.
+Read what the compiler reports. A program that uses something SD Core does not have has to be changed by hand. To try a
+program as the account's users would run it, use `run.in myaccount debug bp mainprog` from SDSYS, or `logto myaccount` and
+run it there.
 
-### 3.7 Tidy up
+### 3.6 Tidy up
 
-Delete `myaccount.json` from the account's directory, and the `sdimport` record from `bp` if you do not want to keep it.
-Keep the report until the problems in it are dealt with. Delete the `.invalid` files once their items have been rewritten
-or are not wanted.
+Delete the dump, and the `sdimport` record from SDSYS's `bp` if you do not want to keep it. Keep the report until the
+problems in it are dealt with. Delete the `.invalid` files once their items have been rewritten or are not wanted.
 
 ---
 
@@ -234,8 +237,9 @@ or are not wanted.
   the report. So running `sdimport` twice is safe: the second run writes nothing new.
 - **Nothing is silently dropped.** Every item that cannot go where it came from is either set aside in a `.invalid` file or
   named in the report.
-- **Only that account is touched.** `sdimport` makes files in the account it runs in, writes only its VOC, and writes its
-  report in the account's directory. It uses no pathname from the dump.
+- **Only that account is touched.** `sdimport` makes files only inside the named account's directory, found through SD
+  Core's register, and writes only that account's VOC. It uses no pathname from the dump, and it adds to an existing file
+  only when the account's own VOC points to it inside the account.
 
 ---
 
@@ -281,7 +285,12 @@ Latin-1 gives back the exact bytes.
 
 ## Known limits
 
-- **Pathnames with spaces.** `sdexport` and `sdimport` take words separated by spaces, so the dump's name may not contain one.
+- **Program names in capitals.** SD Core's `run.in` accepts a program name only in lower case today, so a program imported as
+  `MAINPROG` cannot yet be compiled with `run.in` (being changed in SD Core 2.0-1).
+- **Who owns the new files.** The files `sdimport` makes are created by SDSYS. They take the account directory's group, with
+  group read and write, so the account's users can use them. Giving them to the account's own owner is SD Core 2.0-1's work.
+- **Directory files on QM for Windows.** Whether QM on Windows leaves a carriage return at the end of each line of program
+  source is not yet known. If it does, the carriage returns are copied too. The first QM-on-Windows test will tell.
 - **Directory files holding binary data.** Records of a directory file are read the way the old system reads them, line ends
   becoming field marks. Text (program source, for example) comes across exactly. A binary file in a directory file (an image,
   say) may not.
@@ -289,13 +298,16 @@ Latin-1 gives back the exact bytes.
 - **Triggers, indexes and file settings** (modulus, separation and the like) are not copied. Rebuild indexes on SD Core with its
   own commands.
 - **Not yet tried on QM or ScarletDME.** Tested so far: an SD Core account exported and imported into another SD Core account,
-  in a private test system (85 checks). The check covers:
+  in a private test system on SD Core for Linux (96 checks). The check covers:
 
     - every byte value, the marks, quotes and backslashes, and a 200 KB record, all coming back exactly;
     - the refusals (a dump cut short, damaged, or with wrong counts), each changing nothing and each writing a report;
+    - `sdimport` run from SDSYS, naming the account, with the dump outside every account under a quoted pathname with a space;
+      and refused when run elsewhere, into SDSYS, or into an account that is not registered;
     - `check` mode, and a second import that writes nothing new;
     - the `.dic.invalid` and `voc.invalid` files holding exactly the items moved there, and the report naming each problem;
-    - an I-type compiling on first use, and an imported sentence and paragraph running.
+    - a program compiled with the report's `run.in` line and run, an I-type compiling on first use, and an imported sentence
+      and paragraph running.
 
-    Still to be checked on real systems: `sdexport` on QM and on ScarletDME, and, on a real SD Core install, that files
-    `sdimport` creates after an administrator's `logto` belong to the account's owner and not to `sdsys`.
+    The SD Core for Windows team has run an earlier version on SD Core for Windows; this version is with them to run again.
+    Still to be checked on real systems: `sdexport` on QM and on ScarletDME.

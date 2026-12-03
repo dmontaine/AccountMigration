@@ -26,16 +26,20 @@
 *
 * START-DESCRIPTION:
 *
-* Use, in the SD Core account that is to receive the files (made first with create.account, or an existing one):
+* Use, by the administrator, in the SDSYS account (the account to receive the files is made first with create.account):
 *
-*    copy this program into the account's bp file as the record sdimport
+*    copy this program into SDSYS's bp file as the record sdimport
 *    basic bp sdimport
-*    put the file sdexport wrote in the account's directory
-*    run bp sdimport pathname check     reads the whole dump and says what it would do; changes nothing
-*    run bp sdimport pathname           does it
+*    run bp sdimport account pathname check     reads the whole dump and says what it would do; changes nothing
+*    run bp sdimport account pathname           does it
 *
-* An ordinary account can open only pathnames inside its own directory, so give the dump's name relative to the account
-* (account.json) or its full pathname inside it.
+* account is the registered account to receive the files; it is reached by the path in SD Core's register, never by a
+* path typed or taken from the dump.  pathname is the file sdexport wrote, anywhere the administrator can read it; a
+* pathname with a space in it goes in double or single quotes.  sdimport refuses to run in any account but SDSYS, and
+* refuses SDSYS as the account to receive the files.
+*
+* SDSYS changes another account from SDSYS, never after a LOGTO (SD Core's rule since 2.0-1).  Programs are copied as
+* source; compile each one in the account afterwards with run.in (run.in account basic bp name).
 *
 * Nothing is changed until the whole dump has been read and found complete: a dump with a line that cannot be read, or
 * without sdexport's last line, or whose last line does not agree with what was read, is refused and nothing is written.
@@ -54,10 +58,10 @@
 *    unless the VOC has that name already.  A VOC item of any other type (PQ, M ...) goes, under its own name, to the
 *    file voc.invalid, made when it is first needed;
 *  - a record already in a .invalid file is kept, as everywhere else;
-*  - programs are copied as source.  Compile them afterwards (basic bp all, for example) and read what the compiler says:
-*    a statement SD Core does not have is reported there.
+*  - programs are copied as source.  Compile them afterwards with run.in and read what the compiler says: a statement SD
+*    Core does not have is reported there.  The report lists the run.in command for each program.
 *
-* The report.  An import (not check) writes sdimport-report-YYYYMMDD-HHMMSS.txt in the account's directory: where the
+* The report.  An import (not check) writes sdimport-report-ACCOUNT-YYYYMMDD-HHMMSS.txt in SDSYS's directory: where the
 * dump came from, what was done to each file, and every problem by name - the files left out and why, the items moved to
 * a .invalid file, the VOC names the account already had, the records already there and kept, and anything that could
 * not be written.  A dump that is refused gets a report too, saying why.  An id that holds a byte outside printable ASCII
@@ -71,35 +75,63 @@
    dim pk(10), pv(10), pt(10)
 
    * the problems the report lists, each a list of lines; at most max.listed lines are kept of each, all are counted
-   equate P.KEPT to 1, P.FAIL to 2, P.DICT.INV to 3, P.VOC.INV to 4, P.VOC.THERE to 5, P.VOC.FAIL to 6
-   dim prob(6), prob.n(6)
+   equate P.KEPT to 1, P.FAIL to 2, P.DICT.INV to 3, P.VOC.INV to 4, P.VOC.THERE to 5, P.VOC.FAIL to 6, P.PROG to 7
+   dim prob(7), prob.n(7)
    mat prob = '' ; mat prob.n = 0
    max.listed = 500
 
-   * ---- the words after the program's name: the dump, and check ----
-   words = trim(@sentence)
-   n.words = dcount(words, ' ')
+   * ---- the words after the program's name: the account, the dump, and check ----
+   sent = @sentence ; gosub split.words      ;* -> words, one to a field; a quoted word keeps its spaces
+   n.words = dcount(words, @fm)
    first.arg = 0
    for w = 1 to n.words
-      if upcase(field(words, ' ', w)) = prog.name then
+      if upcase(words<w>) = prog.name then
          first.arg = w + 1
          exit
       end
    next w
    check.only = @false
    ok.args = @true
-   if first.arg = 0 or first.arg > n.words then ok.args = @false
-   if first.arg = n.words - 1 then
-      if downcase(field(words, ' ', n.words)) = 'check' then check.only = @true else ok.args = @false
+   n.args = n.words - first.arg + 1
+   if first.arg = 0 or n.args < 2 or n.args > 3 then ok.args = @false
+   if ok.args and n.args = 3 then
+      if downcase(words<n.words>) = 'check' then check.only = @true else ok.args = @false
    end
-   if first.arg < n.words - 1 then ok.args = @false
    if not(ok.args) then
-      crt 'Use: run bp sdimport pathname {check}'
-      crt "     pathname is the file sdexport wrote, inside this account's directory."
-      crt '     check reads it and says what would be done, and changes nothing.'
+      crt 'Use: run bp sdimport account pathname {check}'
+      crt '     account is the registered account to receive the files; pathname is the file sdexport wrote'
+      crt '     (in quotes if it holds a space).  check reads it and says what would be done, and changes nothing.'
       stop
    end
-   dump.path = field(words, ' ', first.arg)
+   acct = downcase(words<first.arg>)
+   dump.path = words<first.arg + 1>
+
+   * ---- the administrator, in SDSYS, and the account by the register ----
+   if downcase(@who) # 'sdsys' then
+      crt 'sdimport is run by the administrator in the SDSYS account, naming the account to receive the files.'
+      stop
+   end
+   if acct = 'sdsys' then
+      crt 'sdimport does not import into SDSYS itself: name the account to receive the files.'
+      stop
+   end
+   reg.ok = @false
+   openpath @sdsys : @ds : 'accounts' to reg.f then
+      read reg.rec from reg.f, acct then reg.ok = @true else reg.ok = @false
+   end
+   if not(reg.ok) then
+      crt acct : ' is not a registered account (make it first with create.account).'
+      stop
+   end
+   acct.path = trim(reg.rec<1>)
+   tvoc.ok = @false
+   if acct.path # '' then
+      openpath acct.path : @ds : 'voc' to tvoc then tvoc.ok = @true
+   end
+   if not(tvoc.ok) then
+      crt 'The VOC of ' : acct : ' (' : acct.path : ') cannot be opened.'
+      stop
+   end
 
    * ---- what a line may hold: printable ASCII (and a tab) ----
    ascii = char(9)
@@ -112,7 +144,7 @@
 
    * ---- the plan, made by the first reading ----
    f.name = '' ; f.sd = '' ; f.kind = '' ; f.act = '' ; f.why = '' ; f.n = '' ; f.ref = ''
-   f.wrote = '' ; f.kept = '' ; f.fail = '' ; f.inv = ''
+   f.wrote = '' ; f.kept = '' ; f.fail = '' ; f.inv = '' ; f.dpath = '' ; f.cpath = '' ; cur.why = ''
    v.add = 0 ; v.there = 0 ; v.type = 0 ; v.wrote = 0 ; v.fail = 0 ; v.inv = 0
    skips = '' ; res.lines = '' ; h.account = '' ; h.path = '' ; h.date = ''
    di.fi = 0 ; di.open = @false        ;* the <name>.dic.invalid file open now, for file number di.fi
@@ -249,39 +281,82 @@ plan.file:
          return
       end
    next i
-   read vrec from @voc, sdn then
+   read vrec from tvoc, sdn then
       if upcase(vrec<1>[1, 1]) # 'F' then
-         f.why<fi> = 'the VOC already has ' : sdn : ', and it is not a file'
+         f.why<fi> = 'the VOC of ' : acct : ' already has ' : sdn : ', and it is not a file'
+         return
+      end
+      * the account's own pointer: its paths are used only when they lie inside the account
+      rel = vrec<2> ; gosub inside.path ; f.dpath<fi> = full
+      if not(in.ok) then
+         f.why<fi> = 'the VOC of ' : acct : ' points ' : sdn : ' outside the account (' : vrec<2> : ')'
+         return
+      end
+      rel = vrec<3> ; gosub inside.path ; f.cpath<fi> = full
+      if trim(vrec<3>) # '' and not(in.ok) then
+         f.why<fi> = 'the VOC of ' : acct : " points the dictionary of " : sdn : ' outside the account (' : vrec<3> : ')'
          return
       end
       f.act<fi> = 'add'
    end else
+      f.dpath<fi> = acct.path : @ds : sdn
+      f.cpath<fi> = acct.path : @ds : sdn : '.dic'
       f.act<fi> = 'make'
    end
    return
 
-* open.part: cur.fi and cur.part -> cur.f opened, the file made first if it must be
+* inside.path: rel, a pathname from the account's VOC -> full, the path in the account, and in.ok.  A pathname that is
+* absolute, holds .. or a drive letter, or begins with @ (the system's own files) is not taken: in.ok is false.
+inside.path:
+   full = '' ; in.ok = @false
+   rel = trim(rel)
+   if rel = '' then return
+   if index('/\@', rel[1, 1], 1) or index(rel, '..', 1) or index(rel, ':', 1) then return
+   full = acct.path : @ds : rel
+   in.ok = @true
+   return
+
+* make.file: mk.name (a name in lower case) and mk.dir -> the file made in the account by its path, its dictionary
+* beside it, and its F pointer written in the account's VOC; mk.err says what failed, or is ''
+make.file:
+   mk.err = ''
+   mk.path = acct.path : @ds : mk.name
+   if mk.dir then
+      create.file mk.path directory on error mk.err = 'create.file ' : mk.name : ' failed (status ' : status() : ')'
+   end else
+      create.file mk.path dynamic on error mk.err = 'create.file ' : mk.name : ' failed (status ' : status() : ')'
+   end
+   if mk.err # '' then return
+   create.file mk.path : '.dic' dynamic on error mk.err = 'create.file ' : mk.name : '.dic failed (status ' : status() : ')'
+   if mk.err # '' then return
+   write 'F' : @fm : mk.name : @fm : mk.name : '.dic' on tvoc, mk.name on error mk.err = 'its VOC pointer could not be written (status ' : status() : ')'
+   return
+
+* open.part: cur.fi and cur.part -> cur.f opened by its path in the account, the file made first if it must be
 open.part:
    sdn = f.sd<cur.fi>
    if f.act<cur.fi> = 'make' then
-      cmd = 'create.file ' : sdn
-      if f.kind<cur.fi> = 'dir' then cmd := ' directory'
-      execute cmd capturing made.out
+      mk.name = sdn ; mk.dir = (f.kind<cur.fi> = 'dir') ; gosub make.file
       f.act<cur.fi> = 'made'
-      open sdn to cur.f else
+      if mk.err # '' then
          f.act<cur.fi> = 'skip'
-         f.why<cur.fi> = 'create.file did not make it: ' : trim(change(made.out, @fm, ' '))
+         f.why<cur.fi> = mk.err
          return
       end
    end
    if cur.part = 'dict' then
-      open 'dict', sdn to cur.f then cur.open = @true else cur.open = @false
+      * a dictionary that is missing or cannot be opened: its items are counted as not written, the data still goes in
+      cur.open = @false
+      if f.cpath<cur.fi> # '' then
+         openpath f.cpath<cur.fi> to cur.f then cur.open = @true else cur.open = @false
+      end
+      if not(cur.open) then cur.why = 'the dictionary of ' : sdn : ' could not be opened'
    end else
-      open sdn to cur.f then cur.open = @true else cur.open = @false
-   end
-   if not(cur.open) then
-      f.act<cur.fi> = 'skip'
-      f.why<cur.fi> = 'its ' : cur.part : ' part could not be opened (status ' : status() : ')'
+      openpath f.dpath<cur.fi> to cur.f then cur.open = @true else cur.open = @false
+      if not(cur.open) then
+         f.act<cur.fi> = 'skip'
+         f.why<cur.fi> = 'it could not be opened (status ' : status() : ')'
+      end
    end
    return
 
@@ -301,8 +376,13 @@ line.record:
       end
       return
    end
-   if f.act<cur.fi> = 'skip' or not(cur.open) then return
+   if f.act<cur.fi> = 'skip' then return
    ps = id ; gosub printable ; p.id = ps
+   if not(cur.open) then
+      f.fail<cur.fi> = f.fail<cur.fi> + 1
+      pn = P.FAIL ; pl = 'dict ' : f.sd<cur.fi> : ': ' : p.id : ' (' : cur.why : ')' ; gosub add.problem
+      return
+   end
    if cur.part = 'dict' then
       dtype = upcase(trim(rec<1>)[1, 1])
       if dtype = 'A' or dtype = 'S' or dtype = 'C' then
@@ -326,6 +406,10 @@ line.record:
    end
    if wrote then
       f.wrote<cur.fi> = f.wrote<cur.fi> + 1
+      * a record of a directory file is most likely a program: the report gives the run.in command that compiles it
+      if cur.part = 'data' and f.kind<cur.fi> = 'dir' then
+         pn = P.PROG ; pl = 'run.in ' : acct : ' basic ' : f.sd<cur.fi> : ' ' : p.id ; gosub add.problem
+      end
    end else
       f.fail<cur.fi> = f.fail<cur.fi> + 1
       pn = P.FAIL ; pl = where : ': ' : p.id : ' (status ' : status() : ')' ; gosub add.problem
@@ -338,10 +422,11 @@ put.dict.invalid:
    if di.fi # cur.fi then
       di.fi = cur.fi
       di.open = @false
-      read vrec from @voc, inv.name else
-         execute 'create.file ' : inv.name capturing made.out
+      inv.path = acct.path : @ds : inv.name
+      read vrec from tvoc, inv.name else
+         mk.name = inv.name ; mk.dir = @false ; gosub make.file
       end
-      open inv.name to di.f then di.open = @true else di.open = @false
+      openpath inv.path to di.f then di.open = @true else di.open = @false
    end
    if not(di.open) then
       f.fail<cur.fi> = f.fail<cur.fi> + 1
@@ -391,7 +476,7 @@ line.voc:
       end
       return
    end
-   read old from @voc, vid then there = @true else there = @false
+   read old from tvoc, vid then there = @true else there = @false
    if there then
       if pass = 1 then
          v.there += 1
@@ -405,7 +490,7 @@ line.voc:
       return
    end
    wrote = @true
-   write rec on @voc, vid on error
+   write rec on tvoc, vid on error
       wrote = @false
    end
    if wrote then
@@ -420,10 +505,10 @@ line.voc:
 put.voc.invalid:
    if not(vi.tried) then
       vi.tried = @true
-      read vrec from @voc, 'voc.invalid' else
-         execute 'create.file voc.invalid' capturing made.out
+      read vrec from tvoc, 'voc.invalid' else
+         mk.name = 'voc.invalid' ; mk.dir = @false ; gosub make.file
       end
-      open 'voc.invalid' to vi.f then vi.open = @true else vi.open = @false
+      openpath acct.path : @ds : 'voc.invalid' to vi.f then vi.open = @true else vi.open = @false
    end
    if not(vi.open) then
       v.fail += 1
@@ -668,6 +753,7 @@ decode.string:
 * ---------------------------------------------------------------------------------------------------------------------
 
 show.plan:
+   crt 'Into the account ' : acct : ' (' : acct.path : ')'
    crt 'Dump ' : dump.path : ': from the account ' : h.account : ' (' : h.path : '), ' : h.date
    crt
    n.f = dcount(f.name, @fm)
@@ -719,11 +805,11 @@ show.result:
    for i = 1 to n.r
       crt res.lines<i>
    next i
-   crt 'Programs are copied as source: compile them now (basic bp all, for example).'
+   crt 'Programs are copied as source: compile each in ' : acct : ' with run.in (the report lists the commands).'
    return
 
 * ---------------------------------------------------------------------------------------------------------------------
-* write.report: sdimport-report-YYYYMMDD-HHMMSS.txt in the account's directory; a name already taken gets -2, -3 ...
+* write.report: sdimport-report-ACCOUNT-YYYYMMDD-HHMMSS.txt in SDSYS's directory; a name already taken gets -2, -3 ...
 
 write.report:
    d = date() ; t = time()
@@ -731,7 +817,7 @@ write.report:
    stamp := fmt(int(t / 3600), '2"0"R') : fmt(int(mod(t, 3600) / 60), '2"0"R') : fmt(int(mod(t, 60)), '2"0"R')
    rep.path = ''
    for k = 1 to 9
-      nm = 'sdimport-report-' : stamp : (if k = 1 then '' else '-' : k) : '.txt'
+      nm = 'sdimport-report-' : acct : '-' : stamp : (if k = 1 then '' else '-' : k) : '.txt'
       openseq nm to rep.f then
          close rep.f
       end else
@@ -749,7 +835,8 @@ write.report:
 
    r = 'sdimport report'
    r<-1> = '==============='
-   r<-1> = 'Written ' : oconv(d, 'D4') : ' ' : oconv(t, 'MTS') : ' in the account ' : @who : ' (' : @path : ')'
+   r<-1> = 'Written ' : oconv(d, 'D4') : ' ' : oconv(t, 'MTS') : ' by the administrator in ' : @who
+   r<-1> = 'Into the account ' : acct : ' (' : acct.path : ')'
    r<-1> = 'Dump: ' : dump.path
    if h.account # '' then r<-1> = 'Exported from the account ' : h.account : ' (' : h.path : ') on ' : h.date
    r<-1> = ''
@@ -793,7 +880,7 @@ write.report:
    pn = P.DICT.INV ; ph = 'Dictionary items of a type SD Core does not have (A, S or C), moved to a .dic.invalid file to be rewritten' ; gosub report.list
    pn = P.VOC.INV ; ph = 'VOC items of a type SD Core does not run, moved to voc.invalid' ; gosub report.list
    pn = P.VOC.THERE ; ph = 'VOC names this account already had: the item in the dump was NOT copied' ; gosub report.list
-   pn = P.KEPT ; ph = 'Records already there and kept: the copy in the dump was NOT written' ; gosub report.list
+   pn = P.KEPT ; ph = 'Records already there and kept: the copy in the dump was NOT written (on SD Core for Windows, ids that differ only in case are one record)' ; gosub report.list
    pn = P.FAIL ; ph = 'Records that COULD NOT BE WRITTEN' ; gosub report.list
    pn = P.VOC.FAIL ; ph = 'VOC items that COULD NOT BE WRITTEN' ; gosub report.list
    if n.problems = 0 then
@@ -803,7 +890,16 @@ write.report:
    if stopped = '' or res.lines # '' then
       r<-1> = 'NEXT'
       r<-1> = '----'
-      r<-1> = 'Compile the programs (basic bp all, for example) and read what the compiler reports.'
+      if prob.n(P.PROG) then
+         r<-1> = 'Compile the programs in ' : acct : ' from SDSYS, one run.in each, and read what the compiler reports:'
+         n.l = dcount(prob(P.PROG), @fm)
+         for i = 1 to n.l
+            r<-1> = '   ' : prob(P.PROG)<i>
+         next i
+         if prob.n(P.PROG) > n.l then r<-1> = '   ... and ' : prob.n(P.PROG) - n.l : ' more (only the first ' : max.listed : ' are listed)'
+      end else
+         r<-1> = 'No program was written, so there is nothing to compile.'
+      end
    end
 
    n.r = dcount(r, @fm)
@@ -829,6 +925,30 @@ report.list:
    next i
    if prob.n(pn) > n.l then r<-1> = '   ... and ' : prob.n(pn) - n.l : ' more (only the first ' : max.listed : ' are listed)'
    r<-1> = ''
+   return
+
+* split.words: sent -> words, its words one to a field.  Spaces separate words; a word in double or single quotes keeps
+* its spaces and loses the quotes ("C:\Users\Some One\acct.json").
+split.words:
+   words = '' ; wd = '' ; in.q = '' ; has.wd = @false
+   n.c = len(sent)
+   for k = 1 to n.c
+      c = sent[k, 1]
+      begin case
+         case in.q # ''
+            if c = in.q then in.q = '' else wd := c
+         case c = '"' or c = "'"
+            in.q = c ; has.wd = @true
+         case c = ' '
+            if has.wd then
+               words<-1> = wd
+               wd = '' ; has.wd = @false
+            end
+         case 1
+            wd := c ; has.wd = @true
+      end case
+   next k
+   if has.wd then words<-1> = wd
    return
 end
 

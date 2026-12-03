@@ -19,7 +19,8 @@
 *    RUN BP SDEXPORT pathname                    the whole account
 *    RUN BP SDEXPORT pathname FILE1 FILE2 ...    only the files named, and no VOC items
 *
-* pathname is the file to be written.  It must not exist already, and it may not contain a space.
+* pathname is the file to be written.  It must not exist already.  A pathname with a space in it goes in double or
+* single quotes:  RUN BP SDEXPORT "C:\Users\Some One\account.json"
 *
 * What is written, and what is left out:
 *  - every file the VOC points to with an F-type entry, its dictionary and its data, record by record;
@@ -57,11 +58,31 @@
    prog.name = 'SDEXPORT'
 
    * ---- the words after the program's name: the pathname, then any file names ----
-   words = trim(@sentence)
-   n.words = dcount(words, ' ')
+   * a word in double or single quotes keeps its spaces: "C:\Users\Some One\acct.json"
+   sent = @sentence
+   words = '' ; wd = '' ; in.q = '' ; has.wd = 0
+   n.c = len(sent)
+   for k = 1 to n.c
+      c = sent[k, 1]
+      begin case
+         case in.q # ''
+            if c = in.q then in.q = '' else wd = wd : c
+         case c = '"' or c = "'"
+            in.q = c ; has.wd = 1
+         case c = ' '
+            if has.wd then
+               words<-1> = wd
+               wd = '' ; has.wd = 0
+            end
+         case 1
+            wd = wd : c ; has.wd = 1
+      end case
+   next k
+   if has.wd then words<-1> = wd
+   n.words = dcount(words, @fm)
    first.arg = 0
    for w = 1 to n.words
-      if upcase(field(words, ' ', w)) = prog.name then
+      if upcase(words<w>) = prog.name then
          first.arg = w + 1
          exit
       end
@@ -69,12 +90,13 @@
    if first.arg = 0 or first.arg > n.words then
       crt 'Use: RUN BP SDEXPORT pathname {file file ...}'
       crt '     pathname is the JSON Lines file to be written; it must not exist already.'
+      crt '     A pathname with a space in it goes in double or single quotes.'
       stop
    end
-   out.path = field(words, ' ', first.arg)
+   out.path = words<first.arg>
    only.files = ''
    for w = first.arg + 1 to n.words
-      only.files<-1> = field(words, ' ', w)
+      only.files<-1> = words<w>
    next w
    whole.account = (only.files = '')
 
