@@ -137,8 +137,14 @@
          if catalogued('!acc_own') then has.acc = @true
       end
    end
+   * SD Core for Windows 2.0-1 has one routine instead, !acct_owner(account directory, result), which gives the account
+   * everything SDSYS still owns two levels down in it; it is called once at the end (has.owner)
+   has.owner = @false
+   if not(is.solo) and not(has.acc) then
+      if catalogued('!acct_owner') then has.owner = @true
+   end
    own.paths = ''
-   own.chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-'
+   own.chars ='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-'
 
    check.only = @false
    ok.args = @true
@@ -283,6 +289,19 @@
       if own.err # '' then
          own.line := '; NOT ALL: ' : own.err
          pn = P.FAIL ; pl = 'giving the program files to ' : acct : ': ' : own.err ; gosub add.problem
+      end
+      res.lines<-1> = own.line
+      crt own.line
+   end
+   if has.owner then
+      * SD Core for Windows: one call, with the account's directory from the register, covers every file and record made
+      ao.res = ''
+      call !acct_owner(acct.path, ao.res)
+      if ao.res<1> = 'OK' then
+         own.line = 'What SDSYS made in ' : acct : ' was given to the account (' : ao.res<2> : ' entries changed).'
+      end else
+         own.line = 'Giving what SDSYS made to ' : acct : ' FAILED: ' : ao.res<2>
+         pn = P.FAIL ; pl = 'giving the files to ' : acct : ': ' : ao.res<2> ; gosub add.problem
       end
       res.lines<-1> = own.line
       crt own.line
