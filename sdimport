@@ -70,6 +70,14 @@
 * SDSYS changes another account from SDSYS, never after a LOGTO (SD Core's rule since 2.0-1).  Programs are copied as
 * source; compile each one in the account afterwards with run.in (run.in account basic bp name).
 *
+* SD Core Solo (one account, no SDSYS, no LOGTO; told by its VOC having no logto record): run it in that account after
+* admin, with the account word left out or given as the account's own name:
+*
+*    run bp sdimport pathname {check} {file file ... | ALL}
+*
+* The files go into this account; the report is written in its directory; programs are compiled with basic.  Everything
+* else is as above.
+*
 * Nothing is changed until the whole dump has been read and found complete: a dump with a line that cannot be read, or
 * without sdexport's last line, or whose last line does not agree with what was read, is refused and nothing is written.
 *
@@ -119,24 +127,41 @@
          exit
       end
    next w
+   * ---- SD Core, or SD Core Solo: Solo has one account and no LOGTO, so its VOC has no logto record (Core always has) ----
+   read lg.rec from @voc, 'logto' then is.solo = @false else is.solo = @true
+
    check.only = @false
    ok.args = @true
    n.args = n.words - first.arg + 1
-   if first.arg = 0 or n.args < 2 then ok.args = @false
+   a1 = first.arg                 ;* where the account word is; on Solo it may be left out (0)
+   if is.solo and first.arg > 0 and first.arg <= n.words then
+      if downcase(words<first.arg>) # downcase(@who) and downcase(words<first.arg>) # 'sduser' then a1 = 0
+   end
+   if first.arg = 0 or n.args < (if a1 then 2 else 1) then ok.args = @false
    if not(ok.args) then
-      crt 'Use: run bp sdimport account pathname {check} {file file ... | ALL}'
-      crt '     account is the registered account to receive the files; pathname is the file sdexport wrote'
-      crt '     (in quotes if it holds a space).  check reads it and says what would be done, and changes nothing.'
+      if is.solo then
+         crt 'Use: run bp sdimport {sduser} pathname {check} {file file ... | ALL}      (after admin)'
+         crt '     The files go into this account.  pathname is the file sdexport wrote (in quotes if it holds a space).'
+      end else
+         crt 'Use: run bp sdimport account pathname {check} {file file ... | ALL}'
+         crt '     account is the registered account to receive the files; pathname is the file sdexport wrote'
+         crt '     (in quotes if it holds a space).'
+      end
+      crt '     check reads it and says what would be done, and changes nothing.'
       crt '     The files named after them are the only ones imported (voc: the VOC items); with none named it asks'
       crt '     which, and a blank first answer imports everything.  ALL is everything without asking (use it in a script).'
       stop
    end
-   acct = downcase(words<first.arg>)
-   dump.path = words<first.arg + 1>
+   if a1 then
+      acct = downcase(words<a1>) ; dump.idx = a1 + 1
+   end else
+      acct = downcase(@who) ; dump.idx = first.arg
+   end
+   dump.path = words<dump.idx>
    * then check, and the files to import (any case); ALL alone is everything; with nothing, asked once the dump is whole
    want.files = '' ; want.all = @false
-   for w = first.arg + 2 to n.words
-      if w = first.arg + 2 and downcase(words<w>) = 'check' then
+   for w = dump.idx + 1 to n.words
+      if w = dump.idx + 1 and downcase(words<w>) = 'check' then
          check.only = @true
       end else
          locate downcase(words<w>) in want.files<1> setting wp else want.files<-1> = downcase(words<w>)
@@ -148,31 +173,44 @@
    chosen = ''      ;* the dump's names of the files chosen
    voc.chosen = @false ; selecting = @false     ;* the VOC items chosen too; anything chosen at all (else: everything)
 
-   * ---- the administrator, in SDSYS, and the account by the register ----
-   if downcase(@who) # 'sdsys' then
-      crt 'sdimport is run by the administrator in the SDSYS account, naming the account to receive the files.'
-      stop
-   end
-   if acct = 'sdsys' then
-      crt 'sdimport does not import into SDSYS itself: name the account to receive the files.'
-      stop
-   end
-   reg.ok = @false
-   openpath @sdsys : @ds : 'accounts' to reg.f then
-      read reg.rec from reg.f, acct then reg.ok = @true else reg.ok = @false
-   end
-   if not(reg.ok) then
-      crt acct : ' is not a registered account (make it first with create.account).'
-      stop
-   end
-   acct.path = trim(reg.rec<1>)
-   tvoc.ok = @false
-   if acct.path # '' then
-      openpath acct.path : @ds : 'voc' to tvoc then tvoc.ok = @true
-   end
-   if not(tvoc.ok) then
-      crt 'The VOC of ' : acct : ' (' : acct.path : ') cannot be opened.'
-      stop
+   if is.solo then
+      * ---- Solo: the one account, this one, by its own VOC; the user has typed admin ----
+      if acct # downcase(@who) then
+         crt 'SD Core Solo has one account, ' : @who : ': the files go into it (leave the account word out).'
+         stop
+      end
+      acct.path = @path
+      open 'voc' to tvoc else
+         crt 'The VOC of this account cannot be opened.'
+         stop
+      end
+   end else
+      * ---- the administrator, in SDSYS, and the account by the register ----
+      if downcase(@who) # 'sdsys' then
+         crt 'sdimport is run by the administrator in the SDSYS account, naming the account to receive the files.'
+         stop
+      end
+      if acct = 'sdsys' then
+         crt 'sdimport does not import into SDSYS itself: name the account to receive the files.'
+         stop
+      end
+      reg.ok = @false
+      openpath @sdsys : @ds : 'accounts' to reg.f then
+         read reg.rec from reg.f, acct then reg.ok = @true else reg.ok = @false
+      end
+      if not(reg.ok) then
+         crt acct : ' is not a registered account (make it first with create.account).'
+         stop
+      end
+      acct.path = trim(reg.rec<1>)
+      tvoc.ok = @false
+      if acct.path # '' then
+         openpath acct.path : @ds : 'voc' to tvoc then tvoc.ok = @true
+      end
+      if not(tvoc.ok) then
+         crt 'The VOC of ' : acct : ' (' : acct.path : ') cannot be opened.'
+         stop
+      end
    end
 
    * ---- what a line may hold: printable ASCII (and a tab) ----
@@ -542,7 +580,8 @@ line.record:
       f.wrote<cur.fi> = f.wrote<cur.fi> + 1
       * a record of a directory file is most likely a program: the report gives the run.in command that compiles it
       if cur.part = 'data' and f.kind<cur.fi> = 'dir' then
-         pn = P.PROG ; pl = 'run.in ' : acct : ' basic ' : f.sd<cur.fi> : ' ' : p.id ; gosub add.problem
+         if is.solo then pl = 'basic ' else pl = 'run.in ' : acct : ' basic '
+         pn = P.PROG ; pl := f.sd<cur.fi> : ' ' : p.id ; gosub add.problem
       end
    end else
       f.fail<cur.fi> = f.fail<cur.fi> + 1
@@ -953,7 +992,7 @@ show.result:
    for i = 1 to n.r
       crt res.lines<i>
    next i
-   crt 'Programs are copied as source: compile each in ' : acct : ' with run.in (the report lists the commands).'
+   crt 'Programs are copied as source: compile each in ' : acct : (if is.solo then ' with basic' else ' with run.in') : ' (the report lists the commands).'
    return
 
 * ---------------------------------------------------------------------------------------------------------------------
@@ -1051,7 +1090,11 @@ write.report:
       r<-1> = 'NEXT'
       r<-1> = '----'
       if prob.n(P.PROG) then
-         r<-1> = 'Compile the programs in ' : acct : ' from SDSYS, one run.in each, and read what the compiler reports:'
+         if is.solo then
+            r<-1> = 'Compile the programs, one basic each, and read what the compiler reports:'
+         end else
+            r<-1> = 'Compile the programs in ' : acct : ' from SDSYS, one run.in each, and read what the compiler reports:'
+         end
          n.l = dcount(prob(P.PROG), @fm)
          for i = 1 to n.l
             r<-1> = '   ' : prob(P.PROG)<i>

@@ -255,6 +255,29 @@ run it there.
 Delete the dump, and the `sdimport` record from SDSYS's `bp` if you do not want to keep it. Keep the report until the
 problems in it are dealt with. Delete the `.invalid` files once their items have been rewritten or are not wanted.
 
+## Step 3 on SD Core Solo
+
+SD Core Solo has one account, `sduser`, and no SDSYS, so everything happens in that account and the files go into it.
+
+1. Copy `sdimport` into the account's `bp` and compile it: `basic bp sdimport`.
+2. Type `admin` to unlock Solo's administrator commands.
+3. Check, then import. Give no account name (or the account's own name, `sduser`):
+
+   ```
+   run bp sdimport /srv/dumps/myaccount.json check
+   run bp sdimport /srv/dumps/myaccount.json
+   ```
+
+   Choosing files, `ALL`, running again a group at a time, the `.invalid` files and the report all work as above. The
+   report is written in the account's directory.
+4. Compile the programs with `basic`, as the report's NEXT section lists them (Solo has no `run.in`):
+
+   ```
+   basic bp mainprog
+   ```
+
+`sdimport` tells Solo from SD Core by Solo having no `logto` command.
+
 ---
 
 ## Safety
@@ -335,7 +358,8 @@ Latin-1 gives back the exact bytes.
 - **Triggers, indexes and file settings** (modulus, separation and the like) are not copied. Rebuild indexes on SD Core with its
   own commands.
 - **Not yet tried on QM or ScarletDME.** Tested so far: an SD Core account exported and imported into another SD Core account,
-  in a private test system on SD Core for Linux (96 checks). The check covers:
+  in a private test system on SD Core for Linux 2.0-1 (107 checks), and imported on SD Core Solo for Linux (14
+  checks). The checks cover:
 
     - every byte value, the marks, quotes and backslashes, and a 200 KB record, all coming back exactly;
     - the refusals (a dump cut short, damaged, or with wrong counts), each changing nothing and each writing a report;
@@ -344,10 +368,11 @@ Latin-1 gives back the exact bytes.
     - `check` mode, and a second import that writes nothing new;
     - the `.dic.invalid` and `voc.invalid` files holding exactly the items moved there, and the report naming each problem;
     - a program compiled with the report's `run.in` line and run, an I-type compiling on first use, and an imported sentence
-      and paragraph running.
+      and paragraph running;
+    - choosing files at the prompt and on the command line, `ALL`, the name `voc`, a name the dump does not hold, and
+      running `sdimport` again for one group of files at a time;
+    - the Solo form: the files into the account it runs in, the report there, and `basic` in place of `run.in`.
 
     The SD Core for Windows team has run an earlier version on SD Core for Windows; this version is with them to run again.
-    Still to be checked on real systems: `sdexport` on QM and on ScarletDME.
-
-  Not yet in those checks (added 2 Dec 2026, reviewed by reading only): choosing files at the prompt or on the command
-  line, `ALL`, the name `voc`, and running `sdimport` again for one group of files at a time.
+    Still to be checked on real systems: `sdexport` on QM and on ScarletDME, and `sdimport` signed on as `sduser` on a real
+    Solo install (the Solo test runs in the Solo home's own account, which has the same VOC).
